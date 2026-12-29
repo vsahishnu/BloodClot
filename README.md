@@ -21,7 +21,16 @@ It is a remake of [Shottr](https://shottr.cc), the screenshot app I used before,
 
 Nothing is sent anywhere. It needs macOS 15 or newer on Apple Silicon.
 
-## Build it
+## Install
+
+1. Download `BloodStain-<version>-arm64.zip` from the [latest release](https://github.com/vsahishnu/BloodStain/releases/latest) and unzip it.
+2. Move `BloodStain.app` to your Applications folder and open it. macOS blocks it, because the app isn't signed with a paid Apple developer account.
+3. Open **System Settings > Privacy & Security**, scroll down and click **Open Anyway** next to BloodStain. You do this once for each version you download.
+4. Press ⌃⇧X. macOS asks for Screen Recording: allow BloodStain, and it restarts by itself.
+
+If you'd rather not trust a download, build it yourself. To check a download, put the `.sha256` file from the release beside the zip and run `shasum -a 256 -c BloodStain-*.sha256` there.
+
+## Build it yourself
 
 You need Xcode Command Line Tools and Blood 0.0.23 ([install](https://github.com/anomalyco/blood#get-started)).
 
@@ -30,6 +39,7 @@ git clone https://github.com/vsahishnu/BloodStain.git
 cd BloodStain
 bash scripts/make-cert.sh              # once: a certificate of your own, see below
 bash scripts/package-mac.sh --install  # builds BloodStain.app and copies it to /Applications
+bash scripts/package-mac.sh --zip      # also packs it for a release
 ```
 
 macOS ties the app's permissions to its signature. `make-cert.sh` puts a self-signed certificate called "BloodStain" in your login keychain, so that they outlive a rebuild. Without it the app still works, but asks again after each build.
