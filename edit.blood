@@ -1,0 +1,585 @@
+/// Working on the picture with mouse and keys: selecting, cropping, measuring, reading colors. The way Shottr does it.
+namespace stain
+
+/// A command from a key or a button.
+@derive(Copy)
+pub enum Edit {
+    Crop
+    Uncrop
+    Undo
+    Redo
+    SelectAll
+    /// Fits the selection to what is in it.
+    Snap
+    Grow(f64)
+    /// An arrow key: moves the selection, resizes it with Command, and measures when nothing is selected.
+    Arrow { dx: f64, dy: f64, mods: ui.Mods }
+    Measure(bool)
+    /// Makes the ruler less or more exact.
+    Tolerate(f64)
+    /// Back to selecting.
+    Rest
+    /// A guide line, upright or level, while its key is held.
+    Guide(bool)
+    ZoomTo(View)
+    /// The next click or drag zooms in.
+    Zoom
+    /// The hand moves the picture while Space is held.
+    Space
+    /// A key was let go; macOS virtual key code.
+    Released(u64)
+    ImprintSize
+    CopyColor(Pick)
+    Turn(bool)
+    /// Takes up a drawing tool, or puts it down.
+    Use(Option<Kind>)
+    Color(u32)
+    /// A color from the panel of macOS, which sends many on the way to one.
+    Dye(u32)
+    PickColor
+    /// Draws what looks drawn by hand once more, a little different.
+    Shuffle
+    /// Reads the text in the selection, or all of it.
+    Read
+    Weight(u64)
+    Style(u64)
+    /// How dark it is around spotlights, from 1 to 9.
+    Dark(u64)
+    /// The next look of what is selected.
+    Restyle
+    Delete
+    Duplicate
+    /// Hides the selection.
+    Hide
+    AddArea
+    AddPasted
+    Bake
+    /// Shows or hides the panels for the backdrop and for the rest of the tools.
+    Backdrops
+    More
+    Lay(Backdrop)
+    /// Moves the caret by letters, or erases the one before it.
+    Caret(i64)
+    Erase
+    /// Shows or hides the panel for a new size, and takes one.
+    Sizes
+    Resize { w: u64, h: u64 }
+    // Answers of `Mac`.
+    Pixel(Option<u32>)
+    Reached(f64, f64)
+    Found(Area)
+    Hint(Option<Area>)
+    Colors(Option<(u32, u32)>)
+    Measured(f64, f64)
+    Added { number: u64, w: f64, h: f64, beside: bool }
+    Baked { raster: u64, w: u64, h: u64 }
+    Rastered { raster: u64, w: u64, h: u64, turned: Option<bool> }
+}
+
+@derive(Copy, Eq, Show)
+pub enum View { All, Actual, Selection, TopLeft, BottomRight, In, Out }
+
+/// Which color is copied: under the pointer, the darkest near it, or the average of the selection.
+@derive(Copy, Eq, Show)
+pub enum Pick { Pointer, Darkest, Average }
+
+/// What a held mouse button does. Places are in pixels of the page, or of the view while it moves the picture.
+@derive(Copy, Eq, Show)
+pub enum Hold {
+    Nothing
+    Selecting { x: f64, y: f64 }
+    Moving { x: f64, y: f64, was: Area }
+    Pulling { x: f64, y: f64, was: Area, edges: u64, moved: bool }
+    Panning { x: f64, y: f64 }
+    Zooming { x: f64, y: f64 }
+    Drawing { x: f64, y: f64 }
+    /// The selected mark, from where the button went down. `knob` is an edge of an area, or 1 and 2 for the ends of a
+    /// line and 3 for its bend.
+    Shifting { x: f64, y: f64, moved: bool }
+    Stretching { x: f64, y: f64, knob: u64, moved: bool }
+}
+
+/// Everything about the picture that isn't part of it.
+pub struct Hand {
+    /// Where the pointer is on the page.
+    pub x: f64 = -1.0
+    pub y: f64 = -1.0
+    pub hold: Hold = .Nothing
+    pub selected: Option<Area> = .None
+    /// What the selection would be fitted to, or is zoomed to.
+    pub hint: Option<Area> = .None
+    /// Measuring down, or along.
+    pub ruler: Option<bool> = .None
+    pub reach: Option<(f64, f64)> = .None
+    /// How different neighboring pixels may be for the ruler to go on, from 0 to 128.
+    pub tolerance: f64 = 12.0
+    pub guide: Option<bool> = .None
+    pub zoom: bool = false
+    pub space: bool = false
+    pub pixel: Option<u32> = .None
+    /// Background and letters in the selection.
+    pub colors: Option<(u32, u32)> = .None
+    pub sizes: bool = false
+    pub laying: bool = false
+    pub more: bool = false
+    /// The drawing tool in hand; without one the mouse selects.
+    pub tool: Option<Kind> = .None
+    /// The selected mark, its caret while it is written, and what it was when the button went down.
+    pub mark: Option<u64> = .None
+    pub caret: Option<u64> = .None
+    pub was: Option<Mark> = .None
+    /// The mark being drawn.
+    pub draft: Option<Mark> = .None
+    /// The lines it caught on: upright, and level.
+    pub caught_x: Option<f64> = .None
+    pub caught_y: Option<f64> = .None
+    pub dyed: bool = false
+}
+
+/// Whether Escape has something to end before it closes the editor.
+pub fn Hand.is_busy(h: Hand) -> bool {
+    h.selected is .Some(_) || h.ruler is .Some(_) || h.guide is .Some(_) || h.zoom || h.sizes || h.laying || h.more || h.hold != .Nothing
+        || h.tool is .Some(_) || h.mark is .Some(_)
+}
+
+pub fn Hand.rest(mut h: Hand) { h = Hand { x: h.x, y: h.y, pixel: h.pixel, tolerance: h.tolerance } }
+
+/// Escape: ends one thing at a time.
+pub fn back_off(mut s: State) {
+    s.stale = true
+    if s.hand.caret is .Some(_) { stop_typing(mut s); return }
+    let tool = s.hand.tool
+    let more = s.hand.mark is .Some(_) || s.hand.draft is .Some(_)
+    s.hand.rest()
+    if more { s.hand.tool = tool }
+    s.todo.push(.Marks)
+}
+
+/// Points or pixels, whichever is measured in.
+pub fn State.measured(s: State, pixels: f64) -> f64 { if s.settings.in_points { pixels / s.doc_scale } else { pixels } }
+
+/// How near to an edge counts as on it, in pixels of the page.
+fn State.near(s: State) -> f64 { 7.0 * s.scale.to_f64() / s.camera.zoom }
+
+pub fn press(mut s: State, button: ui.Button, clicks: u32, vx: f64, vy: f64, mods: ui.Mods) {
+    let x = s.camera.x + vx / s.camera.zoom
+    let y = s.camera.y + vy / s.camera.zoom
+    s.hand.x = x
+    s.hand.y = y
+    s.stale = true
+    if button is .Right || (button is .Left && s.hand.space) { s.hand.hold = .Panning { x: vx, y: vy }; return }
+    if !(button is .Left) { return }
+    if s.hand.zoom { s.hand.hold = .Zooming { x, y }; return }
+    if s.hand.guide is .Some(upright) {
+        commit(mut s, s.guide_mark(upright))
+        return
+    }
+    if s.hand.ruler is .Some(down) {
+        if s.span() is .Some(m) { commit(mut s, m) }
+        return
+    }
+    s.hand.more = false
+    s.hand.laying = false
+    if press_mark(mut s, x, y, clicks, mods) { return }
+    if s.hand.tool is .Some(kind) { start_mark(mut s, kind, x, y); return }
+    if mods.cmd { s.todo.push(.Flood { x, y }); return }
+    if s.hand.selected is .Some(a) {
+        let edges = a.edges_at(x, y, s.near())
+        if edges != 0 { s.hand.hold = .Pulling { x, y, was: a, edges, moved: false }; return }
+        if a.has(x, y) { s.hand.hold = .Moving { x, y, was: a }; return }
+    }
+    select(mut s, .None)
+    s.hand.hold = .Selecting { x, y }
+}
+
+pub fn point(mut s: State, vx: f64, vy: f64, mods: ui.Mods) {
+    if s.hand.hold is .Panning { x, y } {
+        look(mut s, s.camera.panned(x - vx, y - vy))
+        s.hand.hold = .Panning { x: vx, y: vy }
+        return
+    }
+    let px = s.camera.x + vx / s.camera.zoom
+    let py = s.camera.y + vy / s.camera.zoom
+    s.hand.x = px
+    s.hand.y = py
+    let w = s.page.crop.w
+    let h = s.page.crop.h
+    s.todo.push(.Look)
+    match s.hand.hold {
+        .Selecting { x, y } => {
+            let a = Area.between(x, y, px, py, mods.shift, w, h)
+            s.hand.selected = .Some(a)
+            s.stale = true
+            if mods.opt && a.w > 0.0 && a.h > 0.0 { s.todo.push(.Snap { area: a, edges: 15, hint: true }) } else { s.hand.hint = .None }
+        }
+        .Moving { x, y, was } => { s.hand.selected = .Some(was.moved(px - x, py - y, w, h)); s.stale = true }
+        .Pulling { x, y, was, edges, moved } => {
+            let far = moved || std.f64.abs(px - x) + std.f64.abs(py - y) > s.near() / 3.0
+            if far {
+                s.hand.hold = .Pulling { x, y, was, edges, moved: true }
+                s.hand.selected = .Some(was.pulled(edges, px - x, py - y, w, h))
+                s.stale = true
+            }
+        }
+        .Drawing { x, y } => {
+            if s.hand.draft.clone() is .Some(m) {
+                let to = catch_point(mut s, m.kind, x, y, px, py)
+                s.hand.draft = .Some(drawn(m, x, y, to.0, to.1, mods, w, h))
+            }
+            s.stale = true
+        }
+        .Shifting { x, y, moved } => {
+            if !moved && std.f64.abs(px - x) + std.f64.abs(py - y) < s.near() / 3.0 { return }
+            if s.hand.was.clone() is .Some(m) {
+                s.hand.hold = .Shifting { x, y, moved: true }
+                let to = m.moved(std.f64.round(px - x), std.f64.round(py - y))
+                let by = catch_mark(mut s, to)
+                reshape(mut s, !moved, to.moved(by.0, by.1))
+            }
+        }
+        .Stretching { x, y, knob, moved } => {
+            if s.hand.was is .Some(m) {
+                s.hand.hold = .Stretching { x, y, knob, moved: true }
+                reshape(mut s, !moved, stretched(m, knob, px - x, py - y, px, py, mods))
+            }
+        }
+        .Zooming { x, y } => { s.hand.hint = .Some(Area.between(x, y, px, py, false, w, h)); s.stale = true }
+        _ => if s.hand.guide is .Some(_) { s.stale = true }
+    }
+}
+
+pub fn release(mut s: State) {
+    let hold = s.hand.hold
+    s.hand.hold = .Nothing
+    s.hand.caught_x = .None
+    s.hand.caught_y = .None
+    s.stale = true
+    match hold {
+        .Drawing { .. } => finish_mark(mut s)
+        .Shifting { .. } | .Stretching { .. } => s.hand.was = .None
+        .Selecting { .. } => {
+            let a = s.hand.hint ?? s.hand.selected ?? Area {}
+            s.hand.hint = .None
+            select(mut s, if a.w < 2.0 || a.h < 2.0 { .None } else { .Some(a) })
+        }
+        .Moving { .. } => { let now = s.hand.selected; select(mut s, now) }
+        .Pulling { was, edges, moved, .. } => {
+            // A click on an edge fits that edge alone.
+            let now = s.hand.selected
+            if moved { select(mut s, now) } else { s.todo.push(.Snap { area: was, edges, hint: false }) }
+        }
+        .Zooming { x, y } => {
+            let a = s.hand.hint ?? Area {}
+            s.hand.hint = .None
+            s.hand.zoom = false
+            let k = s.camera.zoom
+            if a.w * k > 12.0 && a.h * k > 12.0 { look(mut s, Camera.show(a, s.view_w(), s.view_h())) }
+            else { look(mut s, s.camera.zoomed(4.0, (x - s.camera.x) * k, (y - s.camera.y) * k)) }
+        }
+        _ => {}
+    }
+}
+
+fn State.view_w(s: State) -> f64 { s.w.to_f64() * s.scale.to_f64() }
+fn State.view_h(s: State) -> f64 { s.h.to_f64() * s.scale.to_f64() }
+
+fn select(mut s: State, a: Option<Area>) {
+    if a is .Some(_) { s.hand.tool = .None; s.hand.mark = .None }
+    s.hand.selected = a
+    s.hand.colors = .None
+    s.stale = true
+    if a is .Some(area) { s.todo.push(.Contrast(area)) }
+}
+
+/// The stretch the ruler shows now.
+pub fn State.span(s: State) -> Option<Mark> {
+    let .Some(down) = s.hand.ruler else { return .None }
+    let .Some(r) = s.hand.reach else { return .None }
+    let value = s.measured(r.1 - r.0)
+    let color = s.settings.ink
+    if down {
+        let x = std.f64.floor(s.hand.x) + 0.5
+        .Some(Mark { kind: .Span, x0: x, y0: r.0, x1: x, y1: r.1, value, color })
+    } else {
+        let y = std.f64.floor(s.hand.y) + 0.5
+        .Some(Mark { kind: .Span, x0: r.0, y0: y, x1: r.1, y1: y, value, color })
+    }
+}
+
+fn State.guide_mark(s: State, upright: bool) -> Mark {
+    let x = std.f64.round(s.hand.x)
+    let y = std.f64.round(s.hand.y)
+    Mark { kind: .Guide, x0: x, y0: y, x1: x, y1: y, style: if upright { 1 } else { 0 }, color: s.settings.ink }
+}
+
+pub fn commit(mut s: State, m: Mark) {
+    remember(mut s)
+    s.page.marks.push(m.clone())
+    s.todo.push(.Marks)
+    s.stale = true
+}
+
+/// Keeps the page as it is now for undo.
+pub fn remember(mut s: State) {
+    s.past.push(s.page.clone())
+    if s.past.len() > 200 { s.past = s.past.slice(1, s.past.len()) }
+    s.undone = []
+}
+
+/// Goes on with a changed page, and keeps the old one for undo.
+fn turn_page(mut s: State, move p: Page) {
+    remember(mut s)
+    s.page = move p
+    s.todo.push(.Page)
+    s.stale = true
+}
+
+/// After the page got another size.
+fn reframe(mut s: State) {
+    s.hand.rest()
+    s.moved = false
+    place(mut s)
+}
+
+fn step(mut s: State, back: bool) {
+    let next = if back { try s.past.pop() } else { try s.undone.pop() }
+    let .Some(p) = next.ok() else { return }
+    let old = s.page.clone()
+    let same = old.crop == p.crop && old.raster == p.raster
+    if back { s.undone.push(move old) } else { s.past.push(move old) }
+    s.page = p
+    s.hand.mark = .None
+    s.hand.caret = .None
+    s.todo.push(.Page)
+    s.stale = true
+    if !same { reframe(mut s) }
+}
+
+pub fn edit(mut s: State, e: Edit) {
+    let w = s.page.crop.w
+    let h = s.page.crop.h
+    match e {
+        .Crop => if s.hand.selected is .Some(a) {
+            turn_page(mut s, s.page.cut(a))
+            reframe(mut s)
+        }
+        .Uncrop => if s.page.is_cropped() {
+            turn_page(mut s, s.page.uncut())
+            reframe(mut s)
+        }
+        .Undo => step(mut s, true)
+        .Redo => step(mut s, false)
+        .SelectAll => select(mut s, .Some(Area { w, h }))
+        .Snap => if s.hand.selected is .Some(area) { s.todo.push(.Snap { area, edges: 15, hint: false }) }
+        .Grow(by) => if s.hand.selected is .Some(a) { select(mut s, .Some(a.grown(by, w, h))) }
+        .Arrow { dx, dy, mods } => {
+            let by = if mods.shift { 10.0 } else { 1.0 }
+            if s.hand.selected is .Some(a) {
+                select(mut s, .Some(if mods.cmd { a.pulled(RIGHT | BOTTOM, dx * by, dy * by, w, h) } else { a.moved(dx * by, dy * by, w, h) }))
+            } else if !mods.cmd && !mods.shift {
+                measure(mut s, dy != 0.0)
+            }
+        }
+        .Measure(down) => { s.hand.selected = .None; s.hand.tool = .None; s.hand.mark = .None; s.todo.push(.Marks); measure(mut s, down) }
+        .Tolerate(by) => { s.hand.tolerance = std.num.clamp(s.hand.tolerance + by, 0.0, 128.0); s.todo.push(.Look) }
+        .Rest => { s.hand.rest(); s.stale = true }
+        .Guide(upright) => { s.hand.guide = .Some(upright); s.stale = true }
+        .ZoomTo(v) => zoom_to(mut s, v)
+        .Zoom => { s.hand.zoom = !s.hand.zoom; s.stale = true }
+        .Space => s.hand.space = true
+        .Released(key) => {
+            if key == 49 { s.hand.space = false }
+            // S and D, or the Option key held with them, let go of the guide.
+            if (key == 1 || key == 2) && s.hand.guide is .Some(_) { s.hand.guide = .None; s.stale = true }
+        }
+        .ImprintSize => if s.hand.selected is .Some(a) {
+            commit(mut s, Mark { kind: .Size, value: s.measured(a.w), value2: s.measured(a.h), color: s.settings.ink, ..Mark { kind: .Size }.with_area(a) })
+        }
+        .CopyColor(p) => if !(p is .Average) || s.hand.selected is .Some(_) { s.todo.push(.CopyColor(p)) }
+        .Turn(clockwise) => s.todo.push(.Turn(clockwise))
+        .Sizes => {
+            s.hand.sizes = !s.hand.sizes
+            s.draft = "${s.measured(w).to_u64()}"
+        }
+        .Resize { w, h } => if w > 0 && h > 0 { s.todo.push(.Resize { w, h }) }
+        .Use(kind) => {
+            stop_typing(mut s)
+            let same = kind == s.hand.tool
+            s.hand.rest()
+            s.hand.tool = if same { .None } else { kind }
+            s.stale = true
+            s.todo.push(.Marks)
+        }
+        .Color(c) => {
+            if s.style_kind() == Option<Kind>.Some(.Marker) { s.settings.marker = c } else { s.settings.ink = c }
+            restyle(mut s) { mut m => m.color = c }
+        }
+        .Dye(c) => {
+            if s.style_kind() == Option<Kind>.Some(.Marker) { s.settings.marker = c } else { s.settings.ink = c }
+            s.todo.push(.Apply)
+            s.stale = true
+            if s.marked() is .Some(m) && m.kind.has_color() {
+                m.color = c
+                let first = !s.hand.dyed
+                s.hand.dyed = true
+                reshape(mut s, first, m)
+            }
+        }
+        .PickColor => s.todo.push(.PickColor(if s.marked() is .Some(m) { m.color } else { s.settings.ink }))
+        .Shuffle => if s.marked() is .Some(m) && m.kind is .Arrow | .Rect | .Oval && m.style == 3 {
+            m.value2 += 7.0
+            reshape(mut s, true, m)
+        }
+        .Read => s.todo.push(.Read(s.hand.selected))
+        .Weight(n) => { s.settings.weight = n; restyle(mut s) { mut m => m.size = n } }
+        .Style(n) => {
+            if s.style_kind() is .Some(k) { s.looks[k.number().to_u64()] = n }
+            restyle(mut s) { mut m => m.style = n }
+        }
+        .Dark(n) => { s.dark = n.to_f64() / 10.0; darken(mut s) }
+        .Restyle => if s.marked() is .Some(m) {
+            // A measured stretch turns into an arrow with two heads.
+            if m.kind is .Span { restyle(mut s) { mut m => m.kind = .Arrow; m.style = 2; m.value = 0.0; m.size = 1 } }
+            else { let n = m.kind.styles().len(); if n > 0 { edit(mut s, .Style((m.style + 1) % n)) } }
+        }
+        .Delete => if s.hand.mark is .Some(i) {
+            remember(mut s)
+            s.page.marks = without(s.page.marks, i)
+            s.hand.mark = .None
+            s.hand.caret = .None
+            s.todo.push(.Marks)
+            s.stale = true
+        } else if s.hand.selected is .Some(a) { cover(mut s, a, 2) }
+        .Duplicate => if s.marked() is .Some(m) {
+            commit(mut s, m.moved(12.0 * s.doc_scale, 12.0 * s.doc_scale))
+            s.hand.mark = .Some(s.page.marks.len() - 1)
+        }
+        .Hide => if s.hand.selected is .Some(a) { cover(mut s, a, s.looks[16]) } else { edit(mut s, .Use(.Some(.Hide))) }
+        .AddArea => { stop_typing(mut s); s.adding = true; s.open = false; s.todo.push(.AddArea) }
+        .AddPasted => s.todo.push(.AddPasted)
+        .Bake => if !s.page.marks.is_empty() { stop_typing(mut s); s.todo.push(.Bake) }
+        .Backdrops => { let on = !s.hand.laying; s.hand.rest(); s.hand.laying = on; s.stale = true }
+        .More => { let on = !s.hand.more; s.hand.rest(); s.hand.more = on; s.stale = true }
+        .Lay(b) => {
+            remember(mut s)
+            s.page.backdrop = b
+            s.todo.push(.Marks)
+            s.stale = true
+            if !s.moved { fit(mut s) }
+        }
+        .Caret(by) => if s.marked() is .Some(m) && s.hand.caret is .Some(at) {
+            let to = at
+            if by < 0 && to > 0 { to -= 1; while !m.text.is_char_boundary(to) { to -= 1 } }
+            if by > 0 && to < m.text.len() { to += 1; while !m.text.is_char_boundary(to) { to += 1 } }
+            s.hand.caret = .Some(to)
+            s.stale = true
+        }
+        .Erase => erase_letter(mut s)
+        .Measured(tw, th) => if s.hand.mark is .Some(i) {
+            s.page.marks[i].x1 = s.page.marks[i].x0 + tw * s.doc_scale
+            s.page.marks[i].y1 = s.page.marks[i].y0 + th * s.doc_scale
+            s.todo.push(.Marks)
+            s.stale = true
+        }
+        .Added { number, w: pw, h: ph, beside } => {
+            let all = s.page.extent(s.doc_scale)
+            let x = if beside { all.x + all.w + std.f64.round(16.0 * s.doc_scale) } else { 0.0 }
+            commit(mut s, Mark { kind: .Picture, x0: x, y0: 0.0, x1: x + pw, y1: ph, value: number.to_f64() })
+            s.hand.rest()
+            s.hand.mark = .Some(s.page.marks.len() - 1)
+            s.moved = false
+            fit(mut s)
+        }
+        .Baked { raster, w: bw, h: bh } => {
+            let p = Page.whole(raster, bw, bh)
+            p.backdrop = s.page.backdrop
+            turn_page(mut s, move p)
+            reframe(mut s)
+        }
+        .Pixel(p) => s.hand.pixel = p
+        .Reached(from, to) => { s.hand.reach = if to > from { .Some((from, to)) } else { .None }; s.stale = true }
+        .Found(a) => { s.hand.ruler = .None; select(mut s, .Some(a)) }
+        .Hint(a) => { s.hand.hint = a; s.stale = true }
+        .Colors(c) => s.hand.colors = c
+        .Rastered { raster, w: rw, h: rh, turned } => {
+            let p = Page.whole(raster, rw, rh)
+            p.backdrop = s.page.backdrop
+            for m in s.page.marks {
+                p.marks.push(match turned { .Some(cw) => m.turned(cw, w, h), .None => m.scaled(rw.to_f64() / w, rh.to_f64() / h) })
+            }
+            turn_page(mut s, move p)
+            reframe(mut s)
+        }
+    }
+}
+
+fn measure(mut s: State, down: bool) {
+    s.hand.ruler = if s.hand.ruler == Option<bool>.Some(down) { .None } else { .Some(down) }
+    s.hand.reach = .None
+    s.stale = true
+    s.todo.push(.Look)
+}
+
+fn zoom_to(mut s: State, v: View) {
+    let vw = s.view_w()
+    let vh = s.view_h()
+    let actual = s.scale.to_f64() / s.doc_scale
+    match v {
+        .All => { s.moved = false; fit(mut s); s.stale = true }
+        .Actual => look(mut s, s.camera.zoomed(actual / s.camera.zoom, vw / 2.0, vh / 2.0))
+        .In => look(mut s, s.camera.zoomed(1.25, vw / 2.0, vh / 2.0))
+        .Out => look(mut s, s.camera.zoomed(0.8, vw / 2.0, vh / 2.0))
+        .Selection => if s.hand.selected is .Some(a) { look(mut s, Camera.show(a, vw, vh)) }
+        .TopLeft => if s.hand.selected is .Some(a) { corner(mut s, a.x, a.y) }
+        .BottomRight => if s.hand.selected is .Some(a) { corner(mut s, a.x + a.w, a.y + a.h) }
+    }
+}
+
+/// Eight times as large as life, with a point in the middle.
+fn corner(mut s: State, x: f64, y: f64) {
+    let zoom = std.num.min(8.0 * s.scale.to_f64() / s.doc_scale, ZOOM_MAX)
+    look(mut s, Camera { zoom, x: x - s.view_w() / zoom / 2.0, y: y - s.view_h() / zoom / 2.0 })
+}
+
+/// How large the picture is shown, where 100 is as it was on its screen.
+pub fn State.percent(s: State) -> u64 { (s.camera.zoom * s.doc_scale / s.scale.to_f64() * 100.0 + 0.5).to_u64() }
+
+/// What floats over the page now, written as `bs_view_paint` reads it.
+pub fn State.floating(s: State) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if s.hand.selected is .Some(a) {
+        for n in [4.0f64, a.x, a.y, a.x + a.w, a.y + a.h] { out.push(n) }
+        area_knobs(a, mut out)
+    }
+    if s.hand.hint is .Some(a) { for n in [5.0f64, a.x, a.y, a.x + a.w, a.y + a.h] { out.push(n) } }
+    if s.span() is .Some(m) { m.write(-1, mut out) }
+    if s.hand.guide is .Some(upright) { s.guide_mark(upright).write(-1, mut out) }
+    if s.hand.draft is .Some(m) { m.write(-1, mut out) }
+    if s.hand.caught_x is .Some(x) { Mark { kind: .Guide, x0: x, x1: x, style: 1, color: 0x2f8cff }.write(-1, mut out) }
+    if s.hand.caught_y is .Some(y) { Mark { kind: .Guide, y0: y, y1: y, color: 0x2f8cff }.write(-1, mut out) }
+    if s.marked() is .Some(m) {
+        if m.floats() { m.write(if s.hand.caret is .Some(at) { at.to_i64() } else { -1 }, mut out) }
+        if s.hand.caret is .None { knobs(m, s.doc_scale, mut out) }
+    }
+    out
+}
+
+fn knob(x: f64, y: f64, mut out: Vec<f64>) { for n in [18.0f64, x, y, x, y] { out.push(n) } }
+
+fn area_knobs(a: Area, mut out: Vec<f64>) {
+    for i in 0..9u64 {
+        if i != 4 { knob(a.x + a.w * (i % 3).to_f64() / 2.0, a.y + a.h * (i / 3).to_f64() / 2.0, mut out) }
+    }
+}
+
+fn knobs(m: Mark, one: f64, mut out: Vec<f64>) {
+    if m.kind.is_area() { area_knobs(m.area(), mut out) }
+    else if m.kind.has_ends() {
+        knob(m.x0, m.y0, mut out)
+        knob(m.x1, m.y1, mut out)
+        if m.kind is .Arrow { let c = m.bend_point(); knob(c.0, c.1, mut out) }
+    } else if !(m.kind is .Span | .Guide | .Size) {
+        let b = m.bounds(one)
+        for n in [5.0f64, b.x, b.y, b.x + b.w, b.y + b.h] { out.push(n) }
+    }
+}

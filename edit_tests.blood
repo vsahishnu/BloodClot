@@ -1,0 +1,113 @@
+namespace stain
+
+/// An editor of 400 by 300 points at one pixel per point, showing a picture of the same size.
+fn ready() -> State {
+    let s = State { w: 400.0, h: 300.0, scale: 1.0 }
+    react(mut s, .Opened { w: 400, h: 300, scale: 1.0, fresh: false })
+    s.todo.clear()
+    s
+}
+
+fn drag(mut s: State, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let mods = ui.Mods {}
+    react(mut s, .Down { button: .Left, clicks: 1, x: x0, y: y0, mods })
+    react(mut s, .Move { x: x1, y: y1, mods })
+    react(mut s, .Up { x: x1, y: y1, mods })
+}
+
+fn arrow(mut s: State, dx: f64, dy: f64, mods: ui.Mods) { edit(mut s, .Arrow { dx, dy, mods }) }
+
+fn area(x: f64, y: f64, w: f64, h: f64) -> Option<Area> { .Some(Area { x, y, w, h }) }
+
+test "drag selects, inside moves, an edge resizes, outside starts over" {
+    let s = ready()
+    drag(mut s, 100.0, 100.0, 200.0, 150.0)
+    assert s.hand.selected == area(100.0, 100.0, 100.0, 50.0)
+    drag(mut s, 150.0, 125.0, 160.0, 130.0)
+    assert s.hand.selected == area(110.0, 105.0, 100.0, 50.0)
+    drag(mut s, 210.0, 130.0, 250.0, 130.0)
+    assert s.hand.selected == area(110.0, 105.0, 140.0, 50.0)
+    drag(mut s, 10.0, 10.0, 11.0, 10.0)
+    assert s.hand.selected is .None
+}
+
+test "a click on an edge fits only that edge" {
+    let s = ready()
+    drag(mut s, 100.0, 100.0, 200.0, 150.0)
+    s.todo.clear()
+    drag(mut s, 100.0, 125.0, 100.0, 125.0)
+    assert s.todo.contains(.Snap { area: Area { x: 100.0, y: 100.0, w: 100.0, h: 50.0 }, edges: LEFT, hint: false })
+}
+
+test "arrows move, resize and measure" {
+    let s = ready()
+    drag(mut s, 100.0, 100.0, 200.0, 150.0)
+    arrow(mut s, 1.0, 0.0, ui.Mods { shift: true })
+    arrow(mut s, 0.0, 1.0, ui.Mods { cmd: true })
+    assert s.hand.selected == area(110.0, 100.0, 100.0, 51.0)
+    edit(mut s, .Grow(10.0))
+    assert s.hand.selected == area(100.0, 90.0, 120.0, 71.0)
+    react(mut s, .Escape)
+    assert s.open && s.hand.selected is .None
+    arrow(mut s, 0.0, -1.0, ui.Mods {})
+    assert s.hand.ruler == Option<bool>.Some(true)
+}
+
+test "crop, undo and redo" {
+    let s = ready()
+    drag(mut s, 100.0, 100.0, 200.0, 150.0)
+    edit(mut s, .Crop)
+    assert s.page.crop == Area { x: 100.0, y: 100.0, w: 100.0, h: 50.0 } && s.hand.selected is .None
+    edit(mut s, .Undo)
+    assert !s.page.is_cropped()
+    edit(mut s, .Redo)
+    assert s.page.is_cropped()
+    edit(mut s, .Uncrop)
+    assert !s.page.is_cropped() && s.past.len() == 2
+}
+
+test "a click imprints what the ruler shows" {
+    let s = ready()
+    s.doc_scale = 2.0
+    react(mut s, .Move { x: 50.0, y: 60.0, mods: ui.Mods {} })
+    edit(mut s, .Measure(false))
+    edit(mut s, .Reached(40.0, 90.0))
+    drag(mut s, 50.0, 60.0, 50.0, 60.0)
+    let m = s.page.marks[0].clone()
+    assert m.kind == .Span && m.x0 == 40.0 && m.y0 == 60.5 && m.x1 == 90.0 && m.value == 25.0
+}
+
+test "a guide is imprinted while its key is held" {
+    let s = ready()
+    edit(mut s, .Guide(true))
+    drag(mut s, 70.4, 60.0, 70.4, 60.0)
+    edit(mut s, .Released(1))
+    assert s.page.marks[0].kind == .Guide && s.page.marks[0].style == 1 && s.page.marks[0].x0 == 70.0 && s.hand.guide is .None
+}
+
+test "Z zooms in on a click, and into a drag" {
+    let s = ready()
+    edit(mut s, .Zoom)
+    drag(mut s, 100.0, 100.0, 100.0, 100.0)
+    assert s.camera.zoom == 4.0 && !s.hand.zoom
+    edit(mut s, .ZoomTo(.All))
+    edit(mut s, .Zoom)
+    drag(mut s, 100.0, 100.0, 186.0, 164.0)
+    assert s.camera.zoom == 4.0
+}
+
+test "turning and resizing take the marks along" {
+    let s = ready()
+    s.page.marks.push(Mark { kind: .Guide, x0: 100.0, x1: 100.0, style: 1 })
+    edit(mut s, .Rastered { raster: 2, w: 300, h: 400, turned: .Some(true) })
+    assert s.page.marks[0].style == 0 && s.page.marks[0].y0 == 100.0
+    edit(mut s, .Rastered { raster: 3, w: 150, h: 200, turned: .None })
+    assert s.page.marks[0].y0 == 50.0 && s.page.raster == 3
+}
+
+test "a typed width keeps the proportions" {
+    let s = ready()
+    react(mut s, .Draft("200"))
+    react(mut s, .ResizeTyped)
+    assert s.todo == [.Resize { w: 200, h: 150 }]
+}

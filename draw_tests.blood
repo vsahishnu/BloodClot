@@ -1,0 +1,111 @@
+namespace stain
+
+test "a tool draws, keeps going, and Escape ends it step by step" {
+    let s = ready()
+    edit(mut s, .Use(.Some(.Arrow)))
+    drag(mut s, 50.0, 50.0, 150.0, 90.0)
+    drag(mut s, 200.0, 50.0, 300.0, 90.0)
+    assert s.page.marks.len() == 2 && s.hand.mark == Option<u64>.Some(1)
+    react(mut s, .Escape)
+    assert s.hand.mark is .None && s.hand.tool == Option<Kind>.Some(.Arrow)
+    react(mut s, .Escape)
+    assert s.hand.tool is .None && s.open
+    react(mut s, .Escape)
+    assert !s.open
+}
+
+test "a mark is moved, pulled and bent, each one step of undo" {
+    let s = ready()
+    edit(mut s, .Use(.Some(.Arrow)))
+    drag(mut s, 50.0, 50.0, 150.0, 50.0)
+    drag(mut s, 120.0, 50.0, 130.0, 70.0)
+    assert s.page.marks[0].x0 == 60.0 && s.page.marks[0].y1 == 70.0
+    drag(mut s, 160.0, 70.0, 200.0, 70.0)
+    assert s.page.marks[0].x1 == 200.0 && s.page.marks[0].x0 == 60.0
+    drag(mut s, 130.0, 70.0, 130.0, 100.0)
+    assert s.page.marks[0].value == 30.0
+    for _ in 0..3u64 { edit(mut s, .Undo) }
+    assert s.page.marks[0].x0 == 50.0 && s.page.marks[0].value == 0.0
+    edit(mut s, .Undo)
+    assert s.page.marks.is_empty()
+}
+
+test "text is written, corrected and dropped when empty" {
+    let s = ready()
+    edit(mut s, .Use(.Some(.Text)))
+    drag(mut s, 50.0, 50.0, 50.0, 50.0)
+    react(mut s, .Typed("aé"))
+    edit(mut s, .Caret(-1))
+    react(mut s, .Typed("b"))
+    assert s.page.marks[0].text == "abé"
+    edit(mut s, .Caret(1))
+    edit(mut s, .Erase)
+    assert s.page.marks[0].text == "ab"
+    edit(mut s, .Erase)
+    edit(mut s, .Erase)
+    react(mut s, .Escape)
+    assert s.page.marks.is_empty() && s.open
+}
+
+test "counters count, and new looks stick" {
+    let s = ready()
+    edit(mut s, .Use(.Some(.Counter)))
+    drag(mut s, 50.0, 50.0, 50.0, 50.0)
+    edit(mut s, .Color(0x2f8cff))
+    drag(mut s, 150.0, 50.0, 150.0, 50.0)
+    assert s.page.marks[0].value == 1.0 && s.page.marks[1].value == 2.0
+    assert s.page.marks[0].color == 0x2f8cff && s.page.marks[1].color == 0x2f8cff
+}
+
+test "B hides the selection, Delete erases it or removes a mark" {
+    let s = ready()
+    drag(mut s, 100.0, 100.0, 200.0, 150.0)
+    edit(mut s, .Hide)
+    assert s.page.marks[0].kind == .Hide && s.page.marks[0].area() == Area { x: 100.0, y: 100.0, w: 100.0, h: 50.0 }
+    drag(mut s, 10.0, 10.0, 60.0, 60.0)
+    edit(mut s, .Delete)
+    assert s.page.marks[1].style == 2
+    drag(mut s, 150.0, 125.0, 150.0, 125.0)
+    edit(mut s, .Delete)
+    assert s.page.marks.len() == 1 && s.page.marks[0].style == 2
+}
+
+test "Shift draws straight and square" {
+    let shift = ui.Mods { shift: true }
+    let a = drawn(Mark { kind: .Line }, 0.0, 0.0, 100.0, 10.0, shift, 400.0, 300.0)
+    assert a.x1 == 100.0 && a.y1 == 0.0
+    let r = drawn(Mark { kind: .Rect }, 50.0, 50.0, 10.0, 80.0, shift, 400.0, 300.0)
+    assert r.x1 == 20.0 && r.y1 == 80.0
+}
+
+test "an added picture lies beside the page and keeps its proportions" {
+    let s = ready()
+    edit(mut s, .Added { number: 1, w: 200.0, h: 100.0, beside: true })
+    assert s.page.marks[0].area() == Area { x: 416.0, y: 0.0, w: 200.0, h: 100.0 }
+    let m = stretched(s.page.marks[0], RIGHT | BOTTOM, 100.0, 0.0, 0.0, 0.0, ui.Mods {})
+    assert m.area() == Area { x: 416.0, y: 0.0, w: 300.0, h: 150.0 }
+}
+
+test "a drawn corner and a moved mark catch on others" {
+    let s = ready()
+    s.page.marks.push(Mark { kind: .Rect, x0: 50.0, y0: 50.0, x1: 150.0, y1: 90.0 })
+    edit(mut s, .Use(.Some(.Rect)))
+    drag(mut s, 200.0, 120.0, 297.0, 93.0)
+    assert s.page.marks[1].x1 == 300.0 && s.page.marks[1].y1 == 90.0
+    edit(mut s, .Use(.None))
+    edit(mut s, .Use(.None))
+    drag(mut s, 50.0, 70.0, 102.0, 200.0)
+    assert s.page.marks[0].x0 == 100.0 && s.hand.caught_x is .None
+    edit(mut s, .Undo)
+    react(mut s, .Set(.Snap))
+    drag(mut s, 50.0, 70.0, 102.0, 200.0)
+    assert s.page.marks[0].x0 == 102.0
+}
+
+test "many colors on the way to one are one step of undo" {
+    let s = ready()
+    edit(mut s, .Use(.Some(.Rect)))
+    drag(mut s, 50.0, 50.0, 150.0, 90.0)
+    for c in [1u32, 2, 3] { edit(mut s, .Dye(c)) }
+    assert s.page.marks[0].color == 3 && s.past.len() == 2
+}

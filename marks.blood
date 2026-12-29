@@ -1,0 +1,226 @@
+/// What is drawn on the picture. All marks have the same fields, and each kind uses what it needs.
+namespace stain
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Span, Guide, Size, Arrow, Line, Rect, Oval, Free, Marker, Spot, Counter, Text, Lens, Hide, Picture }
+
+/// Places are in pixels of the page. A mark goes from one point to another; for areas those are opposite corners.
+@derive(Eq, Show)
+pub struct Mark {
+    pub kind: Kind
+    pub x0: f64 = 0.0
+    pub y0: f64 = 0.0
+    pub x1: f64 = 0.0
+    pub y1: f64 = 0.0
+    pub color: u32 = 0xdc1f3a
+    /// From 1 to 5.
+    pub size: u64 = 2
+    /// Which of the kind's looks it has; see `Kind.styles`.
+    pub style: u64 = 0
+    /// What a measurement says, a counter's number, how far an arrow bends, how dark it is around a spotlight, or
+    /// which picture this is.
+    pub value: f64 = 0.0
+    pub value2: f64 = 0.0
+    pub text: str = ""
+    /// The points of a freehand line, x and y in turns.
+    pub path: Vec<f64> = []
+}
+
+/// The names of the looks a kind has, in the order of `style`.
+pub fn Kind.styles(k: Kind) -> Vec<str> {
+    match k {
+        .Arrow => ["Solid", "Thin", "Double", "By hand"]
+        .Line => ["Line", "Dashed"]
+        .Rect | .Oval => ["Outline", "Tinted", "Filled", "By hand"]
+        .Text => ["Plain", "Label", "By hand"]
+        .Lens => ["2×", "3×", "4×"]
+        .Hide => ["Pixelate", "Blur", "Erase", "Blur text", "Erase text"]
+        .Picture => ["Solid", "Half transparent"]
+        .Marker => ["Flat", "Round"]
+        _ => []
+    }
+}
+
+pub fn Kind.has_color(k: Kind) -> bool { !(k is .Hide | .Spot | .Picture) }
+pub fn Kind.has_size(k: Kind) -> bool { !(k is .Spot | .Picture | .Guide | .Size | .Span) }
+/// Whether it spans an area, with edges to pull. The others have two ends, or only a place.
+pub fn Kind.is_area(k: Kind) -> bool { k is .Rect | .Oval | .Spot | .Hide | .Picture }
+pub fn Kind.has_ends(k: Kind) -> bool { k is .Arrow | .Line | .Marker | .Lens }
+
+/// The width of a line and the height of letters, in points.
+pub fn Mark.stroke(m: Mark) -> f64 { if m.kind is .Marker { 8.0 + 6.0 * m.size.to_f64() } else { [2.0f64, 3.5, 5.5, 8.0, 12.0][at_size(m.size)] } }
+pub fn Mark.letters(m: Mark) -> f64 { [14.0f64, 20.0, 28.0, 40.0, 60.0][at_size(m.size)] }
+pub fn Mark.round(m: Mark) -> f64 { if m.kind is .Lens { [44.0f64, 64.0, 90.0, 124.0, 170.0][at_size(m.size)] } else { [10.0f64, 13.0, 17.0, 23.0, 32.0][at_size(m.size)] } }
+
+fn at_size(n: u64) -> u64 { std.num.clamp(n, 1, 5) - 1 }
+
+pub fn Mark.area(m: Mark) -> Area {
+    let x = std.num.min(m.x0, m.x1)
+    let y = std.num.min(m.y0, m.y1)
+    Area { x, y, w: std.f64.abs(m.x1 - m.x0), h: std.f64.abs(m.y1 - m.y0) }
+}
+
+pub fn Mark.with_area(m: Mark, a: Area) -> Mark {
+    let out = m.clone()
+    out.x0 = a.x
+    out.y0 = a.y
+    out.x1 = a.x + a.w
+    out.y1 = a.y + a.h
+    out
+}
+
+/// Everything it covers, with `one` pixels to a point.
+pub fn Mark.bounds(m: Mark, one: f64) -> Area {
+    let half = m.stroke() * one / 2.0
+    match m.kind {
+        .Counter => { let r = m.round() * one; Area { x: m.x0 - r, y: m.y0 - r, w: r * 2.0, h: r * 2.0 } }
+        .Lens => { let r = m.round() * one; around([m.x0, m.y0, m.x1 - r, m.y1 - r, m.x1 + r, m.y1 + r], one) }
+        .Free => around(m.path, half)
+        .Arrow => {
+            let c = m.bend_point()
+            around([m.x0, m.y0, m.x1, m.y1, c.0, c.1], half * 4.0)
+        }
+        .Line | .Marker | .Rect | .Oval => around([m.x0, m.y0, m.x1, m.y1], half)
+        .Span | .Size => around([m.x0, m.y0, m.x1, m.y1], 6.0 * one)
+        _ => m.area()
+    }
+}
+
+fn around(p: Vec<f64>, by: f64) -> Area {
+    if p.len() < 2 { return Area {} }
+    let l = p[0]
+    let t = p[1]
+    let r = l
+    let b = t
+    for i in 0..p.len() / 2 {
+        l = std.num.min(l, p[i * 2])
+        r = std.num.max(r, p[i * 2])
+        t = std.num.min(t, p[i * 2 + 1])
+        b = std.num.max(b, p[i * 2 + 1])
+    }
+    Area { x: l - by, y: t - by, w: r - l + by * 2.0, h: b - t + by * 2.0 }
+}
+
+/// The middle of an arrow, which its bend moves off the straight line.
+pub fn Mark.bend_point(m: Mark) -> (f64, f64) {
+    let dx = m.x1 - m.x0
+    let dy = m.y1 - m.y0
+    let len = std.num.max(std.f64.sqrt(dx * dx + dy * dy), 1.0)
+    ((m.x0 + m.x1) / 2.0 - dy / len * m.value, (m.y0 + m.y1) / 2.0 + dx / len * m.value)
+}
+
+/// How far a point is from the stretch between two others.
+fn distance(x: f64, y: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx = bx - ax
+    let dy = by - ay
+    let len = dx * dx + dy * dy
+    let t = if len == 0.0 { 0.0 } else { std.num.clamp(((x - ax) * dx + (y - ay) * dy) / len, 0.0, 1.0) }
+    let ex = x - ax - dx * t
+    let ey = y - ay - dy * t
+    std.f64.sqrt(ex * ex + ey * ey)
+}
+
+/// Whether a point is on it; `near` pixels beside it count too.
+pub fn Mark.hit(m: Mark, x: f64, y: f64, near: f64, one: f64) -> bool {
+    let reach = near + m.stroke() * one / 2.0
+    match m.kind {
+        .Line | .Marker | .Span => distance(x, y, m.x0, m.y0, m.x1, m.y1) <= reach
+        .Arrow => {
+            let c = m.bend_point()
+            distance(x, y, m.x0, m.y0, c.0, c.1) <= reach || distance(x, y, c.0, c.1, m.x1, m.y1) <= reach
+        }
+        .Free => {
+            for i in 1..std.num.max(m.path.len() / 2, 1) {
+                if distance(x, y, m.path[i * 2 - 2], m.path[i * 2 - 1], m.path[i * 2], m.path[i * 2 + 1]) <= reach { return true }
+            }
+            false
+        }
+        .Guide => std.f64.abs(if m.style == 1 { x - m.x0 } else { y - m.y0 }) <= near
+        // An outline is taken by its line, so that what it frames can still be selected.
+        .Rect | .Oval | .Size => if m.style == 1 || m.style == 2 { m.area().has(x, y) } else { m.area().edges_at(x, y, reach) != 0 }
+        .Lens => distance(x, y, m.x1, m.y1, m.x1, m.y1) <= m.round() * one || distance(x, y, m.x0, m.y0, m.x1, m.y1) <= near
+        .Counter => distance(x, y, m.x0, m.y0, m.x0, m.y0) <= m.round() * one
+        _ => m.area().has(x, y)
+    }
+}
+
+pub fn Mark.moved(m: Mark, dx: f64, dy: f64) -> Mark {
+    let out = m.clone()
+    out.x0 += dx
+    out.x1 += dx
+    out.y0 += dy
+    out.y1 += dy
+    for i in 0..out.path.len() { out.path[i] += if i % 2 == 0 { dx } else { dy } }
+    out
+}
+
+/// Whether its size is its own, and doesn't follow when the picture is turned or resized.
+fn Mark.stands(m: Mark) -> bool { m.kind is .Text | .Picture | .Counter }
+
+pub fn Mark.scaled(m: Mark, kx: f64, ky: f64) -> Mark {
+    if m.kind is .Text { return m.moved(m.x0 * (kx - 1.0), m.y0 * (ky - 1.0)) }
+    let out = m.clone()
+    out.x0 *= kx
+    out.x1 *= kx
+    out.y0 *= ky
+    out.y1 *= ky
+    if m.kind is .Arrow { out.value *= (kx + ky) / 2.0 }
+    for i in 0..out.path.len() { out.path[i] *= if i % 2 == 0 { kx } else { ky } }
+    out
+}
+
+fn turned_point(x: f64, y: f64, clockwise: bool, w: f64, h: f64) -> (f64, f64) { if clockwise { (h - y, x) } else { (y, w - x) } }
+
+/// Turns it along with a picture that was `w` by `h` before. What stands upright stays so, around its middle.
+pub fn Mark.turned(m: Mark, clockwise: bool, w: f64, h: f64) -> Mark {
+    if m.stands() {
+        let mx = (m.x0 + m.x1) / 2.0
+        let my = (m.y0 + m.y1) / 2.0
+        let c = turned_point(mx, my, clockwise, w, h)
+        return m.moved(c.0 - mx, c.1 - my)
+    }
+    let out = m.clone()
+    let a = turned_point(m.x0, m.y0, clockwise, w, h)
+    let b = turned_point(m.x1, m.y1, clockwise, w, h)
+    out.x0 = a.0
+    out.y0 = a.1
+    out.x1 = b.0
+    out.y1 = b.1
+    if m.kind is .Guide { out.style = 1 - m.style }
+    if m.kind is .Size { out.value = m.value2; out.value2 = m.value }
+    for i in 0..m.path.len() / 2 {
+        let p = turned_point(m.path[i * 2], m.path[i * 2 + 1], clockwise, w, h)
+        out.path[i * 2] = p.0
+        out.path[i * 2 + 1] = p.1
+    }
+    out
+}
+
+pub fn Kind.number(k: Kind) -> f64 {
+    match k {
+        .Span => 1.0
+        .Guide => 2.0
+        .Size => 3.0
+        .Arrow => 6.0
+        .Line => 7.0
+        .Rect => 8.0
+        .Oval => 9.0
+        .Free => 10.0
+        .Marker => 11.0
+        .Spot => 12.0
+        .Counter => 13.0
+        .Text => 14.0
+        .Lens => 15.0
+        .Hide => 16.0
+        .Picture => 17.0
+    }
+}
+
+/// Writes it as `bs_marks` reads it. Text goes as bytes; `caret` shows one behind that many of them.
+pub fn Mark.write(m: Mark, caret: i64, mut out: Vec<f64>) {
+    let width = match m.kind { .Text => m.letters(), .Counter | .Lens => m.round(), _ => m.stroke() }
+    for n in [m.kind.number(), m.x0, m.y0, m.x1, m.y1, m.color.to_f64(), width, m.style.to_f64(), m.value, m.value2, caret.to_f64(), m.path.len().to_f64()] { out.push(n) }
+    for n in m.path { out.push(n) }
+    out.push(m.text.len().to_f64())
+    for i in 0..m.text.len() { out.push(m.text.byte(i).to_f64()) }
+}

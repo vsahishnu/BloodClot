@@ -1,0 +1,61 @@
+namespace stain
+
+const A: Area = Area { x: 10.0, y: 20.0, w: 30.0, h: 40.0 }
+
+fn stroke_at(x: f64, y: f64) -> Mark { Mark { kind: .Line, x0: x, y0: y, x1: x + 10.0, y1: y } }
+
+test "an area is made of whole pixels within the page" {
+    assert Area.between(50.4, 60.6, -5.0, 10.2, false, 100.0, 100.0) == Area { x: 0.0, y: 10.0, w: 50.0, h: 51.0 }
+    assert Area.between(10.0, 10.0, 50.0, 20.0, true, 100.0, 100.0) == Area { x: 10.0, y: 10.0, w: 10.0, h: 10.0 }
+}
+
+test "an area can't leave the page or vanish" {
+    assert A.moved(500.0, -500.0, 100.0, 100.0) == Area { x: 70.0, y: 0.0, w: 30.0, h: 40.0 }
+    assert A.grown(-20.0, 100.0, 100.0) == A
+    assert A.grown(5.0, 100.0, 100.0) == Area { x: 5.0, y: 15.0, w: 40.0, h: 50.0 }
+}
+
+test "edges and corners are found and pulled" {
+    assert A.edges_at(11.0, 40.0, 3.0) == LEFT
+    assert A.edges_at(39.0, 61.0, 3.0) == RIGHT | BOTTOM
+    assert A.edges_at(25.0, 40.0, 3.0) == 0
+    assert A.edges_at(11.0, 90.0, 3.0) == 0
+    assert A.pulled(RIGHT, 10.0, 99.0, 100.0, 100.0) == Area { w: 40.0, ..A }
+}
+
+test "marks stay in place through a crop and back" {
+    let p = Page.whole(1, 100, 80)
+    p.marks.push(stroke_at(50.0, 5.0))
+    let q = p.cut(A)
+    assert q.is_cropped() && q.marks[0] == stroke_at(40.0, -15.0)
+    assert q.cut(Area { x: 5.0, y: 5.0, w: 10.0, h: 10.0 }).crop == Area { x: 15.0, y: 25.0, w: 10.0, h: 10.0 }
+    assert q.uncut() == p
+}
+
+test "turning one way and back changes nothing" {
+    for kind in [Kind.Span, .Guide, .Size, .Arrow, .Rect, .Free, .Text, .Counter] {
+        let m = Mark { kind, x0: 10.0, y0: 5.0, x1: 40.0, y1: 25.0, style: 1, value: 3.0, value2: 4.0, path: [1.0, 2.0, 3.0, 4.0] }
+        assert m.turned(true, 100.0, 80.0).turned(false, 80.0, 100.0) == m
+    }
+    let g = Mark { kind: .Guide, x0: 30.0, x1: 30.0, style: 1 }.turned(true, 100.0, 80.0)
+    assert g.style == 0 && g.y0 == 30.0
+}
+
+test "a page grows with what reaches over its edge" {
+    let p = Page.whole(1, 100, 80)
+    assert p.extent(1.0) == Area { w: 100.0, h: 80.0 }
+    p.marks.push(Mark { kind: .Picture, x0: 110.0, y0: -10.0, x1: 150.0, y1: 20.0, value: 1.0 })
+    assert p.extent(1.0) == Area { x: 0.0, y: -10.0, w: 150.0, h: 90.0 }
+    p.backdrop = Backdrop { kind: 1, pad: 10.0, ..Backdrop {} }
+    assert p.outer(2.0) == Area { x: -20.0, y: -30.0, w: 190.0, h: 130.0 }
+}
+
+test "marks are taken by their line, or anywhere when filled" {
+    let r = Mark { kind: .Rect, x0: 10.0, y0: 10.0, x1: 90.0, y1: 60.0 }
+    assert r.hit(10.0, 30.0, 3.0, 1.0) && !r.hit(50.0, 30.0, 3.0, 1.0)
+    r.style = 2
+    assert r.hit(50.0, 30.0, 3.0, 1.0)
+    let a = Mark { kind: .Arrow, x0: 0.0, y0: 0.0, x1: 100.0, y1: 0.0, value: 20.0 }
+    assert a.bend_point() == (50.0, 20.0)
+    assert a.hit(50.0, 20.0, 3.0, 1.0) && !a.hit(50.0, 0.0, 3.0, 1.0)
+}

@@ -1,0 +1,24 @@
+namespace stain
+
+test "settings survive being written and read" {
+    let s = Settings { after: .Thumbnail, folder: "/tmp/a b", delay: 5, ..Settings {} }
+    s.shortcuts[1] = Hot {}
+    assert settings_of(s.text()?)? == s
+}
+
+test "a file from another version keeps the defaults for what it lacks" {
+    let s = settings_of("{\"auto_copy\": true, \"delay\": 900, \"shortcuts\": [{\"key\": 1, \"mods\": 9}]}")?
+    assert s.auto_copy && s.delay == 60 && s.after == .Editor
+    assert s.shortcuts.len() == ACTS.len()
+    assert s.shortcuts[0] == Hot { key: 1, mods: 9 } && s.shortcuts[1] == default_shortcuts()[1]
+}
+
+test "a file that isn't JSON is refused" {
+    let ok = try { let _ = settings_of("nonsense")?; true } catch { std.json.Bad { .. } => false }
+    assert !ok
+}
+
+test "shortcuts are written as macOS does" {
+    assert default_shortcuts()[0].label() == "⌃⇧X"
+    assert !Hot { key: 7, mods: MOD_SHIFT }.on()
+}

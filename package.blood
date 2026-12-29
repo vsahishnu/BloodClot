@@ -1,0 +1,17 @@
+Package {
+    name: "stain"
+    entry: "stain.main"
+    toolchain: "0.0.23"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["bs_*"]
+        macos: Link {
+            c_sources: ["native/stain_mac.m", "native/stain_area.m", "native/stain_out.m", "native/stain_doc.m", "native/stain_read.m", "native/stain_scroll.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "CoreGraphics", "CoreText", "ImageIO", "IOSurface", "QuartzCore", "ScreenCaptureKit", "UniformTypeIdentifiers", "UserNotifications", "Vision"]
+        }
+    }
+}

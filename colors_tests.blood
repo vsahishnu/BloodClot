@@ -1,0 +1,21 @@
+namespace stain
+
+test "a color in every format" {
+    let c: u32 = 0xFFC200
+    assert color_text(c, .Hex) == "#FFC200"
+    assert color_text(c, .PlainHex) == "FFC200"
+    assert color_text(c, .Rgb) == "255, 194, 0"
+    assert color_text(c, .Css) == "rgb(255 194 0)"
+    assert color_text(c, .UiColor) == "UIColor(red: 1.00, green: 0.76, blue: 0.00, alpha: 1.00)"
+    assert color_text(c, .Android) == "0xFFFFC200"
+    assert color_text(0xFF0000, .Oklch) == "oklch(62.8% 0.258 29.2)"
+    assert color_text(0xFFFFFF, .Oklch) == "oklch(100.0% 0.000 0.0)"
+}
+
+test "contrast matches the published values" {
+    assert fixed(wcag(0x000000, 0xFFFFFF), 1) == "21.0"
+    assert fixed(wcag(0x777777, 0xFFFFFF), 2) == "4.48"
+    assert fixed(apca(0x000000, 0xFFFFFF), 1) == "106.0"
+    assert fixed(0.0 - apca(0xFFFFFF, 0x000000), 1) == "107.9"
+    assert fixed(apca(0x888888, 0xFFFFFF), 1) == "63.1"
+}

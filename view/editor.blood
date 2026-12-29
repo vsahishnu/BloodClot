@@ -1,0 +1,441 @@
+/// The editor: a bar with tools and readings, and the picture below it.
+namespace stain
+
+/// The texture slot the picture is shown through. The host refuses slot 0.
+pub const VIEW: u32 = 1
+/// Room for the window's own buttons.
+pub const LEAD: f32 = 84.0
+/// Where the handle is that takes the picture out as a file: behind two buttons and a line.
+pub const HANDLE_X: f32 = 161.0
+pub const HANDLE_W: f32 = 40.0
+pub const MIN_W: f32 = 1000.0
+/// From this width on all tools have room in the bar.
+const ROOMY: f32 = 1190.0
+
+pub fn draw_editor(s: State, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(color(if s.settings.full_blood { 0x24060b } else { GROUND }, 1.0)) })
+    v.col("editor", ui.Box { h: .Fill, style: ground }) { mut v =>
+        draw_bar(s, mut v)
+        if s.has_doc() && ui.ExternalSlot.new(VIEW) is .Some(slot) {
+            v.stack("room", ui.Box { h: .Fill }) { mut v =>
+                v.stack("page", ui.Box { h: .Fill }) { mut v =>
+                    v.image("view", ui.Size { w: s.w, h: s.h }, ui.ImageId.external(slot))
+                }
+                let measuring = s.hand.ruler is .Some(_)
+                let typing = s.hand.caret is .Some(_)
+                v.on_input { move e => pointed(move e, measuring, typing) }
+                if s.hand.sizes { draw_sizes(s, mut v) } else if s.hand.laying { draw_backdrops(s, mut v) } else if s.hand.more { draw_more(s, mut v) }
+                else if s.style_kind() is .Some(k) && s.hand.hold == .Nothing { draw_look(s, k, mut v) } else if s.hand.selected is .Some(_) && s.hand.hold == .Nothing { draw_selected(s, mut v) }
+            }
+        } else {
+            let note = v.style(ui.Style { color: .Some(color(INK_3, 1.0)), font: ui.Font.aligned(13.0, F_TEXT, .Center) })
+            v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.text_box("t", "Nothing captured yet. ${s.settings.shortcuts[0].label()} captures an area. You can also drop a picture here.", .Fill, .Fixed(18.0), note)
+                v.row("load", ui.Box { w: .Hug, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                    pill(mut v, "paste", "Load from clipboard  ⇧⌘V", true, .Paste)
+                    pill(mut v, "open", "Open a file  ⇧⌘O", false, .OpenFile)
+                }
+            }
+        }
+        bind_keys(s, mut v)
+    }
+}
+
+priv fn pointed(move e: ui.InputEvent, measuring: bool, typing: bool) -> ui.Reply<Msg> {
+    match move e.kind {
+        .Text { text } => if typing { .Send(.Typed(move text)) } else { .Pass }
+        .Key { key, .. } => if !typing || e.mods.cmd || e.mods.ctrl { .Pass } else {
+            match key {
+                .Enter => .Send(.Typed("\n"))
+                .Space => .Send(.Typed(" "))
+                .Backspace => .Send(.Edit(.Erase))
+                .Left => .Send(.Edit(.Caret(-1)))
+                .Right => .Send(.Edit(.Caret(1)))
+                .Escape => .Pass
+                _ => .Take
+            }
+        }
+        .Down { button, clicks } => .Send(.Down { button, clicks, x: e.x, y: e.y, mods: e.mods })
+        .Move => .Send(.Move { x: e.x, y: e.y, mods: e.mods })
+        .Up { .. } => .Send(.Up { x: e.x, y: e.y, mods: e.mods })
+        .Wheel { dx, dy, precise } => {
+            // A wheel sets how exact the ruler is while measuring. A plain mouse zooms with it, a trackpad moves.
+            if measuring { .Send(.Edit(.Tolerate(if dy < 0.0 { 2.0 } else { -2.0 }))) }
+            else if e.mods.cmd || !precise { .Send(.Zoom { by: std.num.clamp(1.0 - dy.to_f64() / 200.0, 0.5, 2.0), x: e.x.to_f64(), y: e.y.to_f64() }) }
+            else { .Send(.Pan { dx, dy }) }
+        }
+        _ => .Pass
+    }
+}
+
+fn bind_keys(s: State, mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    let shift = ui.Mods { shift: true }
+    let both = ui.Mods { cmd: true, shift: true }
+    let opt = ui.Mods { opt: true }
+    for a in ACTS { v.key(ui.KeyIn.Hotkey { id: hot_id(a) }, none, .Shoot(a)) }
+    v.key(.Escape, none, .Escape)
+    v.key(.Char { ch: 'w' }, cmd, .Close)
+    v.key(.Char { ch: 'c' }, cmd, .Copy)
+    letter(mut v, "c", both, .CopyAll)
+    v.key(.Char { ch: 's' }, cmd, .Save)
+    letter(mut v, "s", both, .SaveAs)
+    letter(mut v, "o", both, .OpenFile)
+    letter(mut v, "v", both, .Paste)
+    letter(mut v, "p", both, .Print)
+    v.key(.Char { ch: 'v' }, cmd, .Edit(.AddPasted))
+    v.key(.Char { ch: ',' }, cmd, .ShowSettings)
+    if !s.has_doc() { return }
+    v.key(.Char { ch: 'z' }, cmd, .Edit(.Undo))
+    letter(mut v, "z", both, .Edit(.Redo))
+    v.key(.Char { ch: 'a' }, cmd, .Edit(.SelectAll))
+    v.key(.Char { ch: '1' }, cmd, .Edit(.ZoomTo(.All)))
+    v.key(.Char { ch: '0' }, cmd, .Edit(.ZoomTo(.Actual)))
+    v.key(.Char { ch: '2' }, cmd, .Edit(.ZoomTo(.Selection)))
+    for m in [cmd, both, shift] {
+        v.key(.Char { ch: '+' }, m, .Edit(.ZoomTo(.In)))
+        v.key(.Char { ch: '=' }, m, .Edit(.ZoomTo(.In)))
+        v.key(.Char { ch: '-' }, m, .Edit(.ZoomTo(.Out)))
+        v.key(.Char { ch: '_' }, m, .Edit(.ZoomTo(.Out)))
+    }
+    letter(mut v, "r", both, .Edit(.Bake))
+    // Letters being typed must not reach the tools.
+    if s.hand.sizes || s.hand.caret is .Some(_) { return }
+    v.key(.Char { ch: 'd' }, cmd, .Edit(.Duplicate))
+    v.key(.Enter, cmd, .Edit(.Restyle))
+    v.key(.Char { ch: 'r' }, cmd, .Edit(.Shuffle))
+    v.key(.Backspace, none, .Edit(.Delete))
+    v.key(.Delete, none, .Edit(.Delete))
+    v.key(.Enter, none, .Edit(.Crop))
+    v.key(.Space, none, .Edit(.Space))
+    v.key(.Tab, none, .Edit(.CopyColor(.Pointer)))
+    v.key(.Tab, shift, .Edit(.CopyColor(.Darkest)))
+    // Two letters mean something else while an area is selected.
+    let selected = s.hand.selected is .Some(_)
+    v.key(.Char { ch: 'c' }, none, if selected { .Edit(.CopyColor(.Average)) } else { .Edit(.Use(.Some(.Counter))) })
+    v.key(.Char { ch: 'a' }, none, if selected { .Edit(.Snap) } else { .Edit(.Use(.Some(.Arrow))) })
+    v.key(.Char { ch: 'b' }, none, .Edit(.Hide))
+    v.key(.Char { ch: 'v' }, none, .Edit(.Use(.None)))
+    v.key(.Char { ch: 't' }, none, .Edit(.Use(.Some(.Text))))
+    v.key(.Char { ch: 'r' }, none, .Edit(.Use(.Some(.Rect))))
+    v.key(.Char { ch: 'o' }, none, .Edit(.Use(.Some(.Oval))))
+    v.key(.Char { ch: 'l' }, none, .Edit(.Use(.Some(.Line))))
+    v.key(.Char { ch: 'd' }, none, .Edit(.Use(.Some(.Free))))
+    v.key(.Char { ch: 'm' }, none, .Edit(.Use(.Some(.Lens))))
+    v.key(.Char { ch: 'h' }, none, .Edit(.Use(.Some(.Marker))))
+    v.key(.Char { ch: 's' }, none, .Edit(.Use(.Some(.Spot))))
+    v.key(.Char { ch: 'k' }, none, .Edit(.Backdrops))
+    v.key(.Char { ch: 'z' }, none, .Edit(.Zoom))
+    v.key(.Char { ch: 'q' }, none, .Edit(.ZoomTo(.TopLeft)))
+    v.key(.Char { ch: 'w' }, none, .Edit(.ZoomTo(.BottomRight)))
+    v.key(.Char { ch: 'p' }, none, .Set(.Units))
+    let kind = s.style_kind()
+    if kind == Option<Kind>.Some(.Spot) {
+        for n in 1..10u32 { v.key(.Char { ch: 48 + n }, none, .Edit(.Dark(n.to_u64()))) }
+    } else {
+        v.key(.Char { ch: '1' }, none, .Edit(.Measure(false)))
+        v.key(.Char { ch: '2' }, none, .Edit(.Measure(true)))
+        if kind == Option<Kind>.Some(.Picture) { v.key(.Char { ch: '5' }, none, .Edit(.Restyle)) }
+    }
+    letter(mut v, "s", opt, .Edit(.Guide(true)))
+    letter(mut v, "d", opt, .Edit(.Guide(false)))
+    v.key(.Char { ch: '[' }, none, .Edit(.Grow(-1.0)))
+    v.key(.Char { ch: ']' }, none, .Edit(.Grow(1.0)))
+    v.key(.Char { ch: '[' }, shift, .Edit(.Grow(-10.0)))
+    v.key(.Char { ch: '{' }, shift, .Edit(.Grow(-10.0)))
+    v.key(.Char { ch: ']' }, shift, .Edit(.Grow(10.0)))
+    v.key(.Char { ch: '}' }, shift, .Edit(.Grow(10.0)))
+    for mods in [none, shift, cmd, both] {
+        v.key(.Left, mods, .Edit(.Arrow { dx: -1.0, dy: 0.0, mods }))
+        v.key(.Right, mods, .Edit(.Arrow { dx: 1.0, dy: 0.0, mods }))
+        v.key(.Up, mods, .Edit(.Arrow { dx: 0.0, dy: -1.0, mods }))
+        v.key(.Down, mods, .Edit(.Arrow { dx: 0.0, dy: 1.0, mods }))
+    }
+}
+
+/// Shift may or may not turn the letter that arrives into a capital.
+fn letter(mut v: ui.View<Msg>, name: str, mods: ui.Mods, msg: Msg) {
+    let c = name.byte(0).to_u32()
+    v.key(.Char { ch: c }, mods, msg.clone())
+    v.key(.Char { ch: c - 32 }, mods, msg.clone())
+}
+
+/// The id a capture's shortcut is registered under.
+pub fn hot_id(a: Act) -> u32 { a.index().to_u32() + 1 }
+
+fn tool(mut v: ui.View<Msg>, key: str, icon: str, on: bool, about: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: 7.0
+        bg: .Some(if on { color(RED, 0.75) } else { ui.Color.clear() })
+        hover_bg: .Some(if on { color(RED, 0.85) } else { veil(0.14) })
+    })
+    v.row(key, ui.Box { w: .Fixed(32.0), h: .Fixed(29.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        symbol(mut v, "i", icon, 15.0, INK)
+    }
+    tip(mut v, about)
+}
+
+fn gap(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(veil(0.16)) })
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: st })
+}
+
+/// A reading: what it is now, and what it is.
+fn reading(mut v: ui.View<Msg>, key: str, w: f32, now: str, what: str, about: str, move msg: Msg) {
+    let a = ink(mut v, INK, 12.0, F_MEDIUM)
+    let b = ink(mut v, INK_3, 10.5, F_TEXT)
+    let st = v.style(ui.Style { radius: 6.0, hover_bg: .Some(veil(0.12)), pad: ui.Insets.xy(5.0, 2.0) })
+    v.col(key, ui.Box { w: .Fixed(w), style: st }) { mut v =>
+        v.on_click(move msg)
+        line(mut v, "a", now, 15.0, a)
+        line(mut v, "b", what, 13.0, b)
+    }
+    tip(mut v, about)
+}
+
+/// The button of a drawing tool.
+fn draws(mut v: ui.View<Msg>, s: State, icon: str, kind: Kind) {
+    tool(mut v, icon, icon, s.hand.tool == Option<Kind>.Some(kind), kind.about(), .Edit(.Use(.Some(kind))))
+}
+
+/// The order is Shottr's.
+fn draw_bar(s: State, mut v: ui.View<Msg>) {
+    v.row("bar", ui.Box { h: .Fixed(BAR), gap: 4.0, align: .Center, pad: ui.Insets { left: LEAD, top: 0.0, right: 10.0, bottom: 0.0, specified: true } }) { mut v =>
+        if s.has_doc() {
+            tool(mut v, "copy", "doc.on.doc", false, "Copy  ⌘C\nCopies the picture and closes the window. With a selection, copies only that and stays.", .Copy)
+            tool(mut v, "save", "square.and.arrow.down", false, "Save  ⌘S\nSaves it to your folder. ⇧⌘S asks where.", .Save)
+            gap(mut v, "g1")
+            // `HANDLE_X` says where this is, for the view that macOS drags from.
+            v.row("drag", ui.Box { w: .Fixed(HANDLE_W), h: .Fixed(29.0), align: .Center, justify: .Center }) { mut v =>
+                symbol(mut v, "i", "hand.draw", 17.0, INK)
+            }
+            gap(mut v, "g2")
+            let idle = s.hand.tool is .None && s.hand.ruler is .None && !s.hand.zoom && !s.hand.laying && !s.hand.more
+            tool(mut v, "select", "cursorarrow", idle, "Select  V\nDrag to select an area, then press Return to crop. Click a drawing to change it.", .Edit(.Use(.None)))
+            draws(mut v, s, "arrow.up.right", .Arrow)
+            draws(mut v, s, "textformat", .Text)
+            // The first press measures along, the next one down.
+            tool(mut v, "ruler", if s.hand.ruler == Option<bool>.Some(true) { "arrow.up.and.down" } else { "arrow.left.and.right" }, s.hand.ruler is .Some(_), "Ruler  1, 2\nMeasures the gap under the pointer: 1 across, 2 down. Click to stamp the size on the picture.", .Edit(.Measure(s.hand.ruler == Option<bool>.Some(false))))
+            draws(mut v, s, "rectangle", .Rect)
+            tool(mut v, "back", "square.inset.filled", s.hand.laying || s.page.backdrop.kind != 0, "Backdrop  K\nLays the picture on a colored background.", .Edit(.Backdrops))
+            draws(mut v, s, "pencil", .Free)
+            draws(mut v, s, "magnifyingglass", .Lens)
+            tool(mut v, "add", "plus.viewfinder", false, "Add capture\nCaptures another area and puts it beside this picture.", .Edit(.AddArea))
+            draws(mut v, s, "drop", .Hide)
+            if s.w >= ROOMY { draw_others(s, mut v) }
+            tool(mut v, "more", "ellipsis", s.hand.more, "More\nRotate, resize, read text, print and settings.", .Edit(.More))
+            if s.page.is_cropped() { tool(mut v, "uncrop", "arrow.counterclockwise", false, "Reset crop\nBrings back what was cropped away.", .Edit(.Uncrop)) }
+        } else {
+            tool(mut v, "paste", "doc.on.clipboard", false, "Load from clipboard  ⇧⌘V\nOpens the picture you copied.", .Paste)
+            tool(mut v, "new", "plus.viewfinder", false, "New capture\nCaptures an area of the screen.", .Shoot(.Area))
+        }
+        v.space()
+        if s.has_doc() {
+            let c = s.hand.pixel ?? 0
+            let st = v.style(ui.Style { corners: .Capsule, bg: .Some(color(c, 1.0)), border_w: 1.0, border: .Some(veil(0.3)) })
+            v.rect("swatch", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: st })
+            reading(mut v, "color", 172.0, if s.hand.pixel is .Some(p) { short_color(p, s.settings.color_format) } else { "No color" }, "Tab to copy", "Color under the pointer\nTab copies it, ⇧Tab the darkest nearby. Click here for another format.", .Set(.NextColorFormat))
+            gap(mut v, "g3")
+            let unit = if s.settings.in_points { "pt" } else { "px" }
+            let a = s.hand.selected ?? s.page.crop
+            reading(mut v, "size", 104.0, "${round(s.measured(a.w))} × ${round(s.measured(a.h))} $unit", if s.hand.selected is .Some(_) { "Selection" } else { "Image size" }, "Size\nClick to resize the picture. P switches between points and pixels.", .Edit(.Sizes))
+            gap(mut v, "g4")
+            reading(mut v, "percent", 52.0, "${s.percent()}%", "Zoom", "Zoom  ⌘0, ⌘1\nClick to switch between 100% and the whole picture. Pinch or ⌘scroll to zoom.", .Edit(.ZoomTo(if s.moved { .All } else { .Actual })))
+        }
+    }
+}
+
+fn draw_others(s: State, mut v: ui.View<Msg>) {
+    draws(mut v, s, "highlighter", .Marker)
+    draws(mut v, s, "flashlight.on.fill", .Spot)
+    draws(mut v, s, "1.circle", .Counter)
+    draws(mut v, s, "oval", .Oval)
+    draws(mut v, s, "line.diagonal", .Line)
+}
+
+fn round(x: f64) -> u64 { (x + 0.5).to_u64() }
+
+/// Fits the bar: the long formats are shown as what is in their brackets.
+fn short_color(c: u32, f: ColorFormat) -> str { if f == .UiColor { "UIColor ${color_text(c, .Rgb)}" } else { color_text(c, f) } }
+
+/// A strip that floats at the bottom of the picture.
+fn strip(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(color(0x161112, 0.96)), border_w: 1.0, border: .Some(veil(0.14)), pad: ui.Insets.xy(8.0, 7.0) })
+    v.col("low", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.row("strip", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: st }) { mut v =>
+            // A press between the buttons is no press on the picture.
+            v.on_click(.Nothing)
+            body(mut v)
+        }
+    }
+}
+
+fn draw_selected(s: State, mut v: ui.View<Msg>) {
+    strip(mut v) { mut v =>
+        pill(mut v, "crop", "Crop  ↵", true, .Edit(.Crop))
+        tip(mut v, "Crop\nKeeps only the selection.")
+        pill(mut v, "snap", "Autoadjust  A", false, .Edit(.Snap))
+        tip(mut v, "Autoadjust\nMoves the edges to what is inside. Click one edge to move only that.")
+        pill(mut v, "hide", "Blur  B", false, .Edit(.Hide))
+        tip(mut v, "Blur\nHides the selection. You can switch to pixels, or to only the text.")
+        pill(mut v, "erase", "Erase  ⌫", false, .Edit(.Delete))
+        tip(mut v, "Erase\nFills the selection as if nothing was there.")
+        pill(mut v, "copy", "Copy  ⌘C", false, .Copy)
+        tip(mut v, "Copy\nCopies only the selection. The window stays open.")
+        pill(mut v, "mean", "Average color  C", false, .Edit(.CopyColor(.Average)))
+        tip(mut v, "Average color\nCopies the average color of the selection.")
+        pill(mut v, "read", "Read text", false, .Edit(.Read))
+        tip(mut v, "Read text\nCopies the text in the selection, or what a QR code says.")
+        pill(mut v, "print", "Imprint size", false, .Edit(.ImprintSize))
+        tip(mut v, "Imprint size\nDraws the selection's frame and size on the picture.")
+        if s.hand.colors is .Some(c) {
+            let (back, letters) = c
+            let old = fixed(wcag(letters, back), 1)
+            let new = apca(letters, back)
+            let small = ink(mut v, INK_3, 11.5, F_TEXT)
+            v.text("contrast", "Contrast $old · APCA ${if new < 0.0 { "−" } else { "" }}${fixed(std.f64.abs(new), 0)}", small)
+        }
+    }
+}
+
+fn draw_sizes(s: State, mut v: ui.View<Msg>) {
+    let field = v.style(ui.Style { radius: 7.0, bg: .Some(veil(0.1)), color: .Some(color(INK, 1.0)), font: ui.Font.sized(12.5, F_TEXT), pad: ui.Insets.xy(9.0, 5.0) })
+    let small = ink(mut v, INK_3, 12.0, F_TEXT)
+    strip(mut v) { mut v =>
+        v.text("t", "New size", small)
+        for (name, k) in [("25%", 0.25f64), ("50%", 0.5), ("75%", 0.75), ("200%", 2.0)] {
+            let w = std.num.max(1, round(s.page.crop.w * k))
+            pill(mut v, name, name, false, .Edit(.Resize { w, h: s.scaled_height(w) }))
+        }
+        v.text("or", "or width", small)
+        v.row("typed", ui.Box { w: .Fixed(80.0) }) { mut v =>
+            v.field("w", "Width", s.draft, ui.FieldSpec { style: field, h: .Fixed(28.0) }) { move t => .Draft(move t) }
+            v.on_key(.Enter, ui.Mods {}, .ResizeTyped)
+        }
+        pill(mut v, "go", "Resize", true, .ResizeTyped)
+        pill(mut v, "no", "Cancel", false, .Edit(.Sizes))
+    }
+}
+
+/// What a tool is, and what it does.
+fn Kind.about(k: Kind) -> str {
+    match k {
+        .Arrow => "Arrow  A\nDrag to draw one. Pull its middle to bend it, hold ⌘ to turn it around."
+        .Text => "Text  T\nClick and type. Double-click a text to change it."
+        .Rect => "Rectangle  R\nDrag to draw one. Hold ⇧ for a square."
+        .Free => "Draw  D\nDraws freely with the pointer."
+        .Lens => "Magnifier  M\nDrag from a detail to where it should show enlarged."
+        .Hide => "Blur or erase  B\nDrag over what should go: pixels, blur or erase, all of it or only its text."
+        .Marker => "Highlighter  H\nDrag along a line of text."
+        .Spot => "Spotlight  S\nDrag over what matters. The rest goes dark; 1 to 9 set how dark."
+        .Counter => "Counter  C\nEach click puts the next number."
+        .Oval => "Oval  O\nDrag to draw one. Hold ⇧ for a circle."
+        .Line => "Line  L\nDrag to draw one. Hold ⇧ to keep it straight."
+        _ => ""
+    }
+}
+
+/// What Shottr keeps behind the dots.
+fn draw_more(s: State, mut v: ui.View<Msg>) {
+    strip(mut v) { mut v =>
+        v.col("rows", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.row("up", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                if s.w < ROOMY { draw_others(s, mut v); gap(mut v, "g") }
+                tool(mut v, "ccw", "rotate.left", false, "Rotate left\nTurns the picture and what is drawn on it.", .Edit(.Turn(false)))
+                tool(mut v, "cw", "rotate.right", false, "Rotate right\nTurns the picture and what is drawn on it.", .Edit(.Turn(true)))
+                pill(mut v, "size", "Resize", false, .Edit(.Sizes))
+                tip(mut v, "Resize\nMakes the picture larger or smaller.")
+                pill(mut v, "read", "Read text", false, .Edit(.Read))
+                tip(mut v, "Read text\nCopies all text in the picture, or what a QR code says.")
+                pill(mut v, "bake", "Merge  ⇧⌘R", false, .Edit(.Bake))
+                tip(mut v, "Merge\nMakes drawings and added captures part of the picture, so that you can crop, blur and measure them.")
+                pill(mut v, "snap", "Snap", s.settings.snap, .Set(.Snap))
+                tip(mut v, "Snap\nDrawings catch on the edges and middles of others.")
+            }
+            v.row("low", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                if s.shelf.len() > 1 {
+                    pill(mut v, "back", "‹ Previous", false, .Turn(-1))
+                    tip(mut v, "Previous picture\nBrings back the capture before this one, with its drawings.")
+                    pill(mut v, "forth", "Next ›", false, .Turn(1))
+                    tip(mut v, "Next picture\nGoes to the capture after this one.")
+                }
+                pill(mut v, "paste", "From clipboard  ⇧⌘V", false, .Paste)
+                tip(mut v, "Load from clipboard\nOpens the picture you copied. ⌘V puts it on this one instead.")
+                pill(mut v, "open", "Open  ⇧⌘O", false, .OpenFile)
+                tip(mut v, "Open\nOpens a picture file.")
+                pill(mut v, "as", "Save as  ⇧⌘S", false, .SaveAs)
+                tip(mut v, "Save as\nAsks for a name and a folder.")
+                pill(mut v, "print", "Print  ⇧⌘P", false, .Print)
+                tip(mut v, "Print\nFits the picture on a page.")
+                pill(mut v, "set", "Settings  ⌘,", false, .ShowSettings)
+                tip(mut v, "Settings\nShortcuts, saving, looks and more.")
+            }
+        }
+    }
+}
+
+const INKS: [u32; 7] = [0xdc1f3a, 0xff8a00, 0xffe100, 0x2fbf5b, 0x2f8cff, 0xffffff, 0x101010]
+
+/// Color, size and look of the selected mark, or of the next one.
+fn draw_look(s: State, k: Kind, mut v: ui.View<Msg>) {
+    let m = s.marked()
+    let color_now = if m is .Some(x) { x.color } else if k is .Marker { s.settings.marker } else { s.settings.ink }
+    let size_now = if m is .Some(x) { x.size } else { s.settings.weight }
+    let style_now = if m is .Some(x) { x.style } else { s.looks[k.number().to_u64()] }
+    strip(mut v) { mut v =>
+        if k.has_color() {
+            for c in INKS {
+                let on = c == color_now
+                let st = v.style(ui.Style { corners: .Capsule, bg: .Some(color(c, 1.0)), border_w: if on { 2.5 } else { 1.0 }, border: .Some(if on { color(WHITE, 1.0) } else { veil(0.35) }) })
+                v.row("c$c", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: st }) { mut v => v.on_click(.Edit(.Color(c))) }
+            }
+            tool(mut v, "dye", "eyedropper.halffull", false, "Own color\nPicks any color for this drawing and the next ones.", .Edit(.PickColor))
+        }
+        if k.has_size() {
+            gap(mut v, "g1")
+            for n in 1..6u64 { pill(mut v, "w$n", ["XS", "S", "M", "L", "XL"][n - 1], n == size_now, .Edit(.Weight(n))) }
+        }
+        let names = k.styles()
+        if !names.is_empty() {
+            gap(mut v, "g2")
+            for i in 0..names.len() { pill(mut v, "s$i", names[i], i == style_now, .Edit(.Style(i))) }
+        }
+        if k is .Spot {
+            let small = ink(mut v, INK_3, 12.0, F_TEXT)
+            v.text("dark", "Darkness  1 to 9", small)
+            for n in [3u64, 5, 7, 9] { pill(mut v, "d$n", "$n", round(s.dark * 10.0) == n, .Edit(.Dark(n))) }
+        }
+        if style_now == 3 && m is .Some(_) {
+            pill(mut v, "again", "Redraw  ⌘R", false, .Edit(.Shuffle))
+            tip(mut v, "Redraw\nDraws it by hand once more, a little different.")
+        }
+        if m is .Some(_) { gap(mut v, "g3"); pill(mut v, "x", "Delete  ⌫", false, .Edit(.Delete)) }
+    }
+}
+
+/// The first color of each gradient `bs_backdrop` knows.
+const BACKDROPS: [u32; 7] = [0xff512f, 0x8e0e00, 0x4776e6, 0x11998e, 0xf7971e, 0x232526, 0xffffff]
+
+fn draw_backdrops(s: State, mut v: ui.View<Msg>) {
+    let b = s.page.backdrop
+    let small = ink(mut v, INK_3, 12.0, F_TEXT)
+    strip(mut v) { mut v =>
+        pill(mut v, "none", "None", b.kind == 0, .Edit(.Lay(Backdrop { kind: 0, ..b })))
+        for i in 0..BACKDROPS.len() {
+            let on = b.kind == i + 1
+            let st = v.style(ui.Style { radius: 6.0, bg: .Some(color(BACKDROPS[i], 1.0)), border_w: if on { 2.5 } else { 1.0 }, border: .Some(if on { color(WHITE, 1.0) } else { veil(0.35) }) })
+            v.row("b$i", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), style: st }) { mut v => v.on_click(.Edit(.Lay(Backdrop { kind: i + 1, ..b }))) }
+        }
+        pill(mut v, "paper", "Wallpaper", b.kind == 8, .Edit(.Lay(Backdrop { kind: 8, ..b })))
+        gap(mut v, "g")
+        v.text("p", "Room ${round(b.pad)}", small)
+        pill(mut v, "p-", "−", false, .Edit(.Lay(Backdrop { pad: std.num.max(b.pad - 8.0, 0.0), ..b })))
+        pill(mut v, "p+", "+", false, .Edit(.Lay(Backdrop { pad: std.num.min(b.pad + 8.0, 200.0), ..b })))
+        v.text("r", "Corners ${round(b.radius)}", small)
+        pill(mut v, "r-", "−", false, .Edit(.Lay(Backdrop { radius: std.num.max(b.radius - 4.0, 0.0), ..b })))
+        pill(mut v, "r+", "+", false, .Edit(.Lay(Backdrop { radius: std.num.min(b.radius + 4.0, 80.0), ..b })))
+        pill(mut v, "sh", "Shadow", b.shadow, .Edit(.Lay(Backdrop { shadow: !b.shadow, ..b })))
+    }
+}

@@ -1,0 +1,12 @@
+namespace stain
+
+test "addresses follow Shottr's" {
+    assert order_of("bloodstain://grab/fullscreen?then=save,thumbnail") == .Some(Order { ask: .Shoot(.Full), then: [.Save, .Thumbnail] })
+    assert order_of("bloodstain://grab/delayed=10") == .Some(Order { ask: .Delayed(10) })
+    assert order_of("bloodstain://grab/scrolling/reverse/") == .Some(Order { ask: .ScrollUp })
+    assert order_of("bloodstain://ocr") == .Some(Order { ask: .Shoot(.Read) })
+}
+
+test "what isn't known is refused" {
+    for a in ["bloodstain://format/disk", "shottr://show", "bloodstain://grab/delayed=x", ""] { assert order_of(a) is .None }
+}

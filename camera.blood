@@ -1,0 +1,44 @@
+/// Where the editor looks: which document pixel is at the top left of the view, and how large it is.
+namespace stain
+
+pub const ZOOM_MIN: f64 = 0.02
+pub const ZOOM_MAX: f64 = 64.0
+
+/// `zoom` is view pixels per document pixel.
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    pub zoom: f64 = 1.0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+/// Shows all of a `w` by `h` document in the middle of the view, at a zoom of `most` or less.
+pub fn Camera.fit(w: f64, h: f64, view_w: f64, view_h: f64, most: f64) -> Camera {
+    if w <= 0.0 || h <= 0.0 || view_w <= 0.0 || view_h <= 0.0 { return Camera {} }
+    let zoom = std.num.min(most, std.num.min(view_w / w, view_h / h))
+    Camera { zoom, x: (w - view_w / zoom) / 2.0, y: (h - view_h / zoom) / 2.0 }
+}
+
+/// Zooms by `factor` and keeps the document pixel under (`at_x`, `at_y`) where it is.
+pub fn Camera.zoomed(c: Camera, factor: f64, at_x: f64, at_y: f64) -> Camera {
+    let zoom = std.num.max(ZOOM_MIN, std.num.min(ZOOM_MAX, c.zoom * factor))
+    Camera { zoom, x: c.x + at_x / c.zoom - at_x / zoom, y: c.y + at_y / c.zoom - at_y / zoom }
+}
+
+/// Moves the view by (`dx`, `dy`) view pixels.
+pub fn Camera.panned(c: Camera, dx: f64, dy: f64) -> Camera {
+    Camera { zoom: c.zoom, x: c.x + dx / c.zoom, y: c.y + dy / c.zoom }
+}
+
+/// Fits an area that needn't start at the corner of the page.
+pub fn Camera.fit_area(a: Area, view_w: f64, view_h: f64, most: f64) -> Camera {
+    let c = Camera.fit(a.w, a.h, view_w, view_h, most)
+    Camera { zoom: c.zoom, x: c.x + a.x, y: c.y + a.y }
+}
+
+/// Shows an area as large as it goes, with some room around it.
+pub fn Camera.show(a: Area, view_w: f64, view_h: f64) -> Camera {
+    if a.w <= 0.0 || a.h <= 0.0 { return Camera {} }
+    let zoom = std.num.clamp(std.num.min(view_w * 0.86 / a.w, view_h * 0.86 / a.h), ZOOM_MIN, ZOOM_MAX)
+    Camera { zoom, x: a.x + a.w / 2.0 - view_w / zoom / 2.0, y: a.y + a.h / 2.0 - view_h / zoom / 2.0 }
+}

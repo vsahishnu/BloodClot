@@ -1,0 +1,238 @@
+/// The settings window.
+namespace stain
+
+pub const PREFS_W: f32 = 600.0
+pub const PREFS_H: f32 = 640.0
+const TABS: [(Tab, str); 4] = [(.Capture, "Capturing"), (.After, "Afterwards"), (.Shortcuts, "Shortcuts"), (.General, "General")]
+
+pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(color(0x080506, 1.0)), pad: ui.Insets { left: 24.0, top: 44.0, right: 24.0, bottom: 20.0, specified: true } })
+    v.col("prefs", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
+        let title = ink(mut v, INK, 20.0, F_HEAD)
+        v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            symbol(mut v, "i", "drop.halffull", 20.0, RED)
+            v.text("t", "Settings", title)
+        }
+        v.row("tabs", ui.Box { gap: 6.0 }) { mut v =>
+            for (t, name) in TABS { pill(mut v, name, name, s.tab == t, .Tab(t)) }
+        }
+        match s.tab {
+            .Capture => capturing(s, mut v)
+            .After => afterwards(s, mut v)
+            .Shortcuts => shortcuts(s, mut v)
+            .General => general(s, mut v)
+        }
+        v.key(.Escape, ui.Mods {}, .CloseSettings)
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseSettings)
+    }
+}
+
+/// A card of settings; each row brings its own padding.
+fn card_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { radius: 12.0, bg: .Some(veil(0.045)), border_w: 1.0, border: .Some(veil(0.08)), pad: ui.Insets.xy(14.0, 4.0) })
+}
+
+/// A setting's name and explanation; the caller puts its control beside it.
+fn label(mut v: ui.View<Msg>, name: str, hint: str) {
+    let a = ink(mut v, INK, 13.5, F_MEDIUM)
+    let b = ink(mut v, INK_3, 12.0, F_TEXT)
+    v.col("label", ui.Box { gap: 2.0 }) { mut v =>
+        line(mut v, "a", name, 17.0, a)
+        if !hint.is_empty() { line(mut v, "b", hint, 15.0, b) }
+    }
+}
+
+fn row_box() -> ui.Box { ui.Box { h: .Fixed(46.0), gap: 8.0, align: .Center } }
+
+fn switch_row(mut v: ui.View<Msg>, key: str, name: str, hint: str, on: bool, move msg: Msg) {
+    let track = v.style(ui.Style { corners: .Capsule, pad: ui.Insets.all(2.0), bg: .Some(if on { color(RED, 1.0) } else { veil(0.18) }), animate: true })
+    let knob = v.style(ui.Style { corners: .Capsule, bg: .Some(color(WHITE, 1.0)) })
+    v.row(key, row_box()) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        label(mut v, name, hint)
+        v.row("track", ui.Box { w: .Fixed(36.0), h: .Fixed(21.0), style: track }) { mut v =>
+            if on { v.space() }
+            v.rect("knob", ui.Box { w: .Fixed(17.0), h: .Fixed(17.0), style: knob })
+        }
+    }
+}
+
+fn choices(mut v: ui.View<Msg>, key: str, names: [str], at: u64, pick: u64 -> Msg) {
+    v.row(key, ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+        for i in 0..names.len() { pill(mut v, names[i], names[i], i == at, pick(i)) }
+    }
+}
+
+fn stepper(mut v: ui.View<Msg>, value: str, move less: Msg, move more: Msg) {
+    let st = v.style(ui.Style { color: .Some(color(INK, 1.0)), font: ui.Font.aligned(13.0, F_TEXT, .Center) })
+    v.row("step", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        pill(mut v, "less", "−", false, move less)
+        v.text_box("value", value, .Fixed(52.0), .Fixed(18.0), st)
+        pill(mut v, "more", "+", false, move more)
+    }
+}
+
+fn capturing(s: State, mut v: ui.View<Msg>) {
+    let c = s.settings
+    let card = card_style(mut v)
+    v.col("card", ui.Box { style: card }) { mut v =>
+        v.row("pointer", row_box()) { mut v =>
+            label(mut v, "Mouse pointer in the picture", "Automatic: in full screens only")
+            choices(mut v, "pick", ["Automatic", "Always", "Never"], match c.pointer { .Auto => 0, .Always => 1, .Never => 2 }) { i =>
+                .Set(.Pointer(if i == 0 { .Auto } else if i == 1 { .Always } else { .Never }))
+            }
+        }
+        rule(mut v, "r1")
+        v.row("behind", row_box()) { mut v =>
+            label(mut v, "Behind a window", "")
+            choices(mut v, "pick", ["Shadow", "Nothing", "White", "Wallpaper"], match c.behind_window { .Shadow => 0, .Trimmed => 1, .Plain => 2, .Wallpaper => 3 }) { i =>
+                .Set(.Behind(if i == 0 { .Shadow } else if i == 1 { .Trimmed } else if i == 2 { .Plain } else { .Wallpaper }))
+            }
+        }
+        rule(mut v, "r2")
+        switch_row(mut v, "lens", "Start with the lens on", "L switches it while you select", c.lens, .Set(.Lens))
+        rule(mut v, "r3")
+        switch_row(mut v, "system", "Select areas with macOS's own selector", "Doesn't freeze the screen. Space twice switches to it once.", c.system_selector, .Set(.SystemSelector))
+        rule(mut v, "r4")
+        v.row("delay", row_box()) { mut v =>
+            label(mut v, "Delay", "For the full screen after a delay")
+            stepper(mut v, "${c.delay} s", .Set(.Delay(-1)), .Set(.Delay(1)))
+        }
+        rule(mut v, "r5")
+        v.row("speed", row_box()) { mut v =>
+            label(mut v, "Scrolling capture", "How fast it scrolls by itself")
+            choices(mut v, "pick", ["Slow", "Normal", "Fast"], c.scroll_speed) { i => .Set(.ScrollSpeed(i)) }
+        }
+        rule(mut v, "r6")
+        v.row("limit", row_box()) { mut v =>
+            label(mut v, "Longest scrolling capture", "In pixels")
+            stepper(mut v, "${c.scroll_limit}", .Set(.ScrollLimit(-5000)), .Set(.ScrollLimit(5000)))
+        }
+    }
+}
+
+fn general(s: State, mut v: ui.View<Msg>) {
+    let c = s.settings
+    let card = card_style(mut v)
+    let field = v.style(ui.Style { radius: 7.0, bg: .Some(veil(0.08)), color: .Some(color(INK, 1.0)), font: ui.Font.sized(12.5, F_TEXT), pad: ui.Insets.xy(9.0, 5.0) })
+    v.col("card", ui.Box { style: card }) { mut v =>
+        v.row("blood", row_box()) { mut v =>
+            label(mut v, "Blood", "How much of it there is around the picture")
+            choices(mut v, "pick", ["Calm", "Full"], if c.full_blood { 1 } else { 0 }) { i => if (i == 1) == c.full_blood { .Nothing } else { .Set(.FullBlood) } }
+        }
+        rule(mut v, "r1")
+        switch_row(mut v, "actual", "Open pictures at 100%", "Off: as large as fits the window", c.actual_size, .Set(.ActualSize))
+        rule(mut v, "r2")
+        switch_row(mut v, "top", "Keep the editor above other windows", "", c.on_top, .Set(.OnTop))
+        rule(mut v, "r3")
+        v.row("name", row_box()) { mut v =>
+            label(mut v, "File name", s.sample)
+            v.row("typed", ui.Box { w: .Fixed(270.0) }) { mut v =>
+                v.field("f", "Name", c.file_name, ui.FieldSpec { style: field, h: .Fixed(28.0) }) { move t => .FileName(move t) }
+            }
+            tip(mut v, "File name\n{date} {time} {app} {year} {month} {monthname} {day} {hour} {minute} {second} {week} are filled in.")
+        }
+        rule(mut v, "r4")
+        v.row("language", row_box()) { mut v =>
+            label(mut v, "Language of text to read", "Click for the next one")
+            pill(mut v, "pick", if c.language.is_empty() { "Automatic" } else { c.language }, false, .Set(.NextLanguage))
+        }
+        rule(mut v, "r5")
+        switch_row(mut v, "lines", "Keep line breaks in text that is read", "", c.line_breaks, .Set(.LineBreaks))
+        rule(mut v, "r6")
+        switch_row(mut v, "address", "Let other apps use bloodstain:// addresses", "For scripts, Raycast and Shortcuts", c.addresses, .Set(.Addresses))
+        rule(mut v, "r7")
+        switch_row(mut v, "login", "Open at login", "", s.login, .Set(.Login))
+        rule(mut v, "r8")
+        switch_row(mut v, "bar", "Show the menu bar icon", "Without it, open BloodStain again to get here", c.menu_bar, .Set(.MenuBar))
+    }
+}
+
+fn afterwards(s: State, mut v: ui.View<Msg>) {
+    let c = s.settings
+    let card = card_style(mut v)
+    v.col("card", ui.Box { style: card }) { mut v =>
+        v.row("after", row_box()) { mut v =>
+            label(mut v, "Show", "The thumbnail waits in the corner of the screen")
+            choices(mut v, "pick", ["Editor", "Thumbnail"], if c.after == .Editor { 0 } else { 1 }) { i => .Set(.After(if i == 0 { .Editor } else { .Thumbnail })) }
+        }
+        rule(mut v, "r1")
+        switch_row(mut v, "stay", "Keep the thumbnail until I close it", "", c.thumbnail_stays, .Set(.ThumbnailStays))
+        rule(mut v, "r2")
+        switch_row(mut v, "copy", "Copy every capture", "", c.auto_copy, .Set(.AutoCopy))
+        rule(mut v, "r3")
+        switch_row(mut v, "save", "Save every capture", "", c.auto_save, .Set(.AutoSave))
+        rule(mut v, "r4")
+        v.row("folder", row_box()) { mut v =>
+            label(mut v, "Folder", if c.folder.is_empty() { "Pictures/BloodStain" } else { c.folder })
+            if !c.folder.is_empty() { pill(mut v, "usual", "Reset", false, .Set(.UsualFolder)) }
+            pill(mut v, "pick", "Choose…", false, .ChooseFolder)
+        }
+        rule(mut v, "r5")
+        v.row("format", row_box()) { mut v =>
+            label(mut v, "Format", "Automatic: JPEG for photographs, PNG for the rest")
+            choices(mut v, "pick", ["Automatic", "PNG", "JPEG"], match c.format { .Auto => 0, .Png => 1, .Jpeg => 2 }) { i =>
+                .Set(.Format(if i == 0 { .Auto } else if i == 1 { .Png } else { .Jpeg }))
+            }
+        }
+        rule(mut v, "r6")
+        switch_row(mut v, "half", "Scale Retina pictures down", "One pixel per point, a quarter of the size", c.half_size, .Set(.HalfSize))
+        rule(mut v, "r7")
+        v.row("esc", row_box()) { mut v =>
+            label(mut v, "Escape in the editor", "")
+            choices(mut v, "pick", ["Closes", "Copies", "Saves", "Both"], match c.escape { .Close => 0, .Copy => 1, .Save => 2, .Both => 3 }) { i =>
+                .Set(.Escape(if i == 0 { .Close } else if i == 1 { .Copy } else if i == 2 { .Save } else { .Both }))
+            }
+        }
+        rule(mut v, "r8")
+        v.row("notes", row_box()) { mut v =>
+            label(mut v, "Tell me when it's done", "")
+            choices(mut v, "pick", ["Here", "macOS", "Don't"], match c.notes { .Own => 0, .System => 1, .None => 2 }) { i =>
+                .Set(.Notes(if i == 0 { .Own } else if i == 1 { .System } else { .None }))
+            }
+        }
+    }
+}
+
+fn shortcuts(s: State, mut v: ui.View<Msg>) {
+    let card = card_style(mut v)
+    let on = s.recording is .Some(_)
+    v.col("card", ui.Box { style: card }) { mut v =>
+        for i in 0..ACTS.len() {
+            let a = ACTS[i]
+            let hot = s.settings.shortcuts[i]
+            let mine = s.recording == Option<Act>.Some(a)
+            if i > 0 { rule(mut v, "r$i") }
+            v.row(a.label(), row_box()) { mut v =>
+                label(mut v, a.label(), if mine { "Press it now. ⌫ turns it off, Esc leaves it." } else if s.refused.contains(a) { "Something else already uses this one" } else { "" })
+                pill(mut v, "key", if mine { "Listening…" } else if hot.on() { hot.label() } else { "Off" }, mine, .Record(.Some(a)))
+                v.on_input { move e => if on { heard_key(e) } else { .Pass } }
+            }
+        }
+    }
+}
+
+/// Turns a pressed key into a shortcut while the recorder listens.
+fn heard_key(e: ui.InputEvent) -> ui.Reply<Msg> {
+    let mods: u32 = 0
+    if e.mods.cmd { mods |= MOD_CMD }
+    if e.mods.shift { mods |= MOD_SHIFT }
+    if e.mods.opt { mods |= MOD_OPT }
+    if e.mods.ctrl { mods |= MOD_CTRL }
+    match e.kind {
+        .Key { key, .. } => match key {
+            .Char { ch } => match key_code(std.text.from_scalar(std.text.ascii_upper(ch.to_u8()).to_u32())) {
+                .Some(code) => .Send(.Recorded(Hot { key: code, mods }))
+                .None => .Take
+            }
+            .Space => .Send(.Recorded(Hot { key: 49, mods }))
+            .Escape => .Send(.Record(.None))
+            .Backspace => .Send(.Recorded(Hot {}))
+            _ => .Take
+        }
+        .Text { .. } => .Take
+        _ => .Pass
+    }
+}
+

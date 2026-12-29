@@ -1,0 +1,141 @@
+/// The page: which part of which raster is shown, and what is drawn on it.
+namespace stain
+
+/// A rectangle in pixels of the page.
+@derive(Copy, Eq, Show)
+pub struct Area {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+}
+
+/// Bits for the edges of an area, as `bs_snap` takes them.
+pub const LEFT: u64 = 1
+pub const TOP: u64 = 2
+pub const RIGHT: u64 = 4
+pub const BOTTOM: u64 = 8
+
+/// Whole pixels between two corners, within a page of `w` by `h`; a square when asked for.
+pub fn Area.between(x0: f64, y0: f64, x1: f64, y1: f64, square: bool, w: f64, h: f64) -> Area {
+    let ax = std.num.clamp(x0, 0.0, w)
+    let ay = std.num.clamp(y0, 0.0, h)
+    let bx = std.num.clamp(x1, 0.0, w)
+    let by = std.num.clamp(y1, 0.0, h)
+    if square {
+        let side = std.num.min(std.f64.abs(bx - ax), std.f64.abs(by - ay))
+        bx = if bx < ax { ax - side } else { ax + side }
+        by = if by < ay { ay - side } else { ay + side }
+    }
+    let l = std.f64.round(std.num.min(ax, bx))
+    let t = std.f64.round(std.num.min(ay, by))
+    Area { x: l, y: t, w: std.f64.round(std.num.max(ax, bx)) - l, h: std.f64.round(std.num.max(ay, by)) - t }
+}
+
+pub fn Area.has(a: Area, x: f64, y: f64) -> bool { x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h }
+
+pub fn Area.moved(a: Area, dx: f64, dy: f64, w: f64, h: f64) -> Area {
+    Area { x: std.num.clamp(std.f64.round(a.x + dx), 0.0, w - a.w), y: std.num.clamp(std.f64.round(a.y + dy), 0.0, h - a.h), ..a }
+}
+
+/// Moves the edges named in `edges`. An edge pulled past the opposite one turns the area over.
+pub fn Area.pulled(a: Area, edges: u64, dx: f64, dy: f64, w: f64, h: f64) -> Area {
+    let l = if edges & LEFT != 0 { a.x + dx } else { a.x }
+    let t = if edges & TOP != 0 { a.y + dy } else { a.y }
+    let r = if edges & RIGHT != 0 { a.x + a.w + dx } else { a.x + a.w }
+    let b = if edges & BOTTOM != 0 { a.y + a.h + dy } else { a.y + a.h }
+    Area.between(l, t, r, b, false, w, h)
+}
+
+/// Larger by `by` on every side, or smaller.
+pub fn Area.grown(a: Area, by: f64, w: f64, h: f64) -> Area {
+    if a.w + by * 2.0 < 1.0 || a.h + by * 2.0 < 1.0 { return a }
+    Area.between(a.x - by, a.y - by, a.x + a.w + by, a.y + a.h + by, false, w, h)
+}
+
+/// The edges within `reach` of a point: two at a corner, none when it is elsewhere.
+pub fn Area.edges_at(a: Area, x: f64, y: f64, reach: f64) -> u64 {
+    if x < a.x - reach || y < a.y - reach || x > a.x + a.w + reach || y > a.y + a.h + reach { return 0 }
+    let out: u64 = 0
+    if std.f64.abs(x - a.x) <= reach { out |= LEFT } else if std.f64.abs(x - a.x - a.w) <= reach { out |= RIGHT }
+    if std.f64.abs(y - a.y) <= reach { out |= TOP } else if std.f64.abs(y - a.y - a.h) <= reach { out |= BOTTOM }
+    out
+}
+
+/// One state of the document; undo keeps a list of them.
+@derive(Eq, Show)
+pub struct Page {
+    pub raster: u64 = 0
+    /// The whole raster, and the part of it that is the page.
+    pub full_w: f64 = 0.0
+    pub full_h: f64 = 0.0
+    pub crop: Area = Area {}
+    pub marks: Vec<Mark> = []
+    pub backdrop: Backdrop = Backdrop {}
+}
+
+/// What the picture is laid on. Lengths are in points.
+@derive(Copy, Eq, Show)
+pub struct Backdrop {
+    /// 0 is none, then the gradients of `BACKDROPS`, then the wallpaper.
+    pub kind: u64 = 0
+    pub pad: f64 = 48.0
+    pub radius: f64 = 12.0
+    pub shadow: bool = true
+}
+
+/// How far drawings may reach past the picture, in pixels.
+const FAR: f64 = 12000.0
+
+/// The picture with everything that reaches over its edges.
+pub fn Page.extent(p: Page, one: f64) -> Area {
+    let l: f64 = 0.0
+    let t: f64 = 0.0
+    let r = p.crop.w
+    let b = p.crop.h
+    for m in p.marks {
+        if m.kind is .Guide | .Spot | .Hide { continue }
+        let a = m.bounds(one)
+        l = std.num.min(l, a.x)
+        t = std.num.min(t, a.y)
+        r = std.num.max(r, a.x + a.w)
+        b = std.num.max(b, a.y + a.h)
+    }
+    l = std.f64.floor(std.num.max(l, 0.0 - FAR))
+    t = std.f64.floor(std.num.max(t, 0.0 - FAR))
+    Area { x: l, y: t, w: std.f64.ceil(std.num.min(r, p.crop.w + FAR)) - l, h: std.f64.ceil(std.num.min(b, p.crop.h + FAR)) - t }
+}
+
+/// The same with the backdrop around it.
+pub fn Page.outer(p: Page, one: f64) -> Area {
+    let a = p.extent(one)
+    let pad = if p.backdrop.kind == 0 { 0.0 } else { std.f64.round(p.backdrop.pad * one) }
+    Area { x: a.x - pad, y: a.y - pad, w: a.w + pad * 2.0, h: a.h + pad * 2.0 }
+}
+
+pub fn Page.whole(raster: u64, w: u64, h: u64) -> Page {
+    Page { raster, full_w: w.to_f64(), full_h: h.to_f64(), crop: Area { w: w.to_f64(), h: h.to_f64() } }
+}
+
+pub fn Page.is_cropped(p: Page) -> bool { p.crop.w != p.full_w || p.crop.h != p.full_h }
+
+/// The page cut to an area of itself.
+pub fn Page.cut(p: Page, a: Area) -> Page {
+    let out = p.clone()
+    out.crop = Area { x: p.crop.x + a.x, y: p.crop.y + a.y, w: a.w, h: a.h }
+    out.marks = shifted(p.marks, 0.0 - a.x, 0.0 - a.y)
+    out
+}
+
+pub fn Page.uncut(p: Page) -> Page {
+    let out = p.clone()
+    out.crop = Area { w: p.full_w, h: p.full_h }
+    out.marks = shifted(p.marks, p.crop.x, p.crop.y)
+    out
+}
+
+fn shifted(marks: Vec<Mark>, dx: f64, dy: f64) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    for m in marks { out.push(m.moved(dx, dy)) }
+    out
+}

@@ -1,0 +1,373 @@
+/// Drawing on the picture: making marks, changing them, and writing text.
+namespace stain
+
+pub fn State.marked(s: State) -> Option<Mark> {
+    let .Some(i) = s.hand.mark else { return .None }
+    if i < s.page.marks.len() { .Some(s.page.marks[i].clone()) } else { .None }
+}
+
+/// Whether the view can draw it over the rest while it is changed. The others lie beneath something.
+pub fn Mark.floats(m: Mark) -> bool { !(m.kind is .Hide | .Spot | .Picture) }
+
+/// What the panel for colors and sizes is about: the selected mark, or else the tool.
+pub fn State.style_kind(s: State) -> Option<Kind> {
+    if s.marked() is .Some(m) { .Some(m.kind) } else { s.hand.tool }
+}
+
+pub fn without(marks: Vec<Mark>, at: u64) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    for i in 0..marks.len() { if i != at { out.push(marks[i].clone()) } }
+    out
+}
+
+fn State.new_mark(s: State, kind: Kind, x: f64, y: f64) -> Mark {
+    Mark {
+        kind, x0: x, y0: y, x1: x, y1: y, size: s.settings.weight, style: s.looks[kind.number().to_u64()]
+        color: if kind is .Marker { s.settings.marker } else { s.settings.ink }
+        value: if kind is .Spot { s.dark } else { 0.0 }
+        value2: s.page.marks.len().to_f64() * 13.0
+    }
+}
+
+/// Takes hold of a mark under the pointer. False when there is none to take.
+pub fn press_mark(mut s: State, x: f64, y: f64, clicks: u32, mods: ui.Mods) -> bool {
+    let near = 7.0 * s.scale.to_f64() / s.camera.zoom
+    let one = s.doc_scale
+    if s.marked() is .Some(m) {
+        let on = m.hit(x, y, near, one)
+        if s.hand.caret is .Some(_) {
+            if on { return true }
+            stop_typing(mut s)
+            // The click that ends a text doesn't start another one.
+            return true
+        }
+        let knob = knob_at(m, x, y, near)
+        if knob != 0 {
+            s.hand.hold = .Stretching { x, y, knob, moved: false }
+            s.hand.was = .Some(m)
+            return true
+        }
+        if on { grab(mut s, m, x, y, clicks, mods); return true }
+    }
+    s.hand.mark = .None
+    s.todo.push(.Marks)
+    // With a tool in hand a click on another mark draws, as one may want to draw over it.
+    if s.hand.tool is .Some(_) { return false }
+    for back in 0..s.page.marks.len() {
+        let i = s.page.marks.len() - 1 - back
+        let m = s.page.marks[i].clone()
+        if !m.hit(x, y, near, one) { continue }
+        s.hand.mark = .Some(i)
+        s.hand.selected = .None
+        grab(mut s, m, x, y, clicks, mods)
+        return true
+    }
+    false
+}
+
+fn grab(mut s: State, m: Mark, x: f64, y: f64, clicks: u32, mods: ui.Mods) {
+    if clicks >= 2 && m.kind is .Text { s.hand.caret = .Some(m.text.len()); remember(mut s); return }
+    if mods.opt {
+        commit(mut s, m)
+        s.hand.mark = .Some(s.page.marks.len() - 1)
+    }
+    s.hand.dyed = false
+    s.hand.hold = .Shifting { x, y, moved: false }
+    s.hand.was = .Some(m.clone())
+}
+
+fn close(x: f64, y: f64, a: f64, b: f64, near: f64) -> bool { std.f64.abs(x - a) <= near && std.f64.abs(y - b) <= near }
+
+fn knob_at(m: Mark, x: f64, y: f64, near: f64) -> u64 {
+    if m.kind.is_area() { return m.area().edges_at(x, y, near) }
+    if !m.kind.has_ends() { return 0 }
+    if close(x, y, m.x1, m.y1, near) && !(m.kind is .Lens) { return 2 }
+    if close(x, y, m.x0, m.y0, near) { return 1 }
+    if m.kind is .Arrow { let c = m.bend_point(); if close(x, y, c.0, c.1, near) { return 3 } }
+    0
+}
+
+/// Begins a mark where the button went down.
+pub fn start_mark(mut s: State, kind: Kind, x: f64, y: f64) {
+    let m = s.new_mark(kind, x, y)
+    match kind {
+        .Text => {
+            // The click is at the height of the letters.
+            m.y0 = std.f64.round(y - m.letters() * s.doc_scale * 0.6)
+            m.y1 = m.y0
+            commit(mut s, m)
+            s.hand.mark = .Some(s.page.marks.len() - 1)
+            s.hand.caret = .Some(0)
+            s.todo.push(.MeasureText)
+        }
+        .Counter => {
+            for o in s.page.marks { if o.kind is .Counter { m.value = std.num.max(m.value, o.value) } }
+            m.value += 1.0
+            commit(mut s, m)
+            s.hand.mark = .Some(s.page.marks.len() - 1)
+        }
+        _ => {
+            if kind is .Free { m.path = [x, y] }
+            s.hand.draft = .Some(m)
+            s.hand.hold = .Drawing { x, y }
+        }
+    }
+    s.stale = true
+}
+
+/// The mark being drawn, now that the pointer is somewhere else.
+pub fn drawn(m: Mark, x: f64, y: f64, px: f64, py: f64, mods: ui.Mods, w: f64, h: f64) -> Mark {
+    let out = m.clone()
+    match m.kind {
+        .Free => {
+            let n = m.path.len()
+            // Points closer than two pixels only make the line shake.
+            if std.f64.abs(px - m.path[n - 2]) + std.f64.abs(py - m.path[n - 1]) >= 2.0 { out.path.push(px); out.path.push(py) }
+        }
+        .Hide | .Spot => return m.with_area(Area.between(x, y, px, py, mods.shift, w, h))
+        .Rect | .Oval => {
+            let dx = px - x
+            let dy = py - y
+            if mods.shift {
+                let side = std.num.min(std.f64.abs(dx), std.f64.abs(dy))
+                dx = if dx < 0.0 { 0.0 - side } else { side }
+                dy = if dy < 0.0 { 0.0 - side } else { side }
+            }
+            out.x1 = x + dx
+            out.y1 = y + dy
+        }
+        _ => {
+            let to = if m.kind is .Marker && !mods.shift { (px, y) } else if mods.shift && !(m.kind is .Marker) { straight(x, y, px, py) } else { (px, py) }
+            // Command draws an arrow from its head.
+            let back = m.kind is .Arrow && mods.cmd
+            out.x0 = if back { to.0 } else { x }
+            out.y0 = if back { to.1 } else { y }
+            out.x1 = if back { x } else { to.0 }
+            out.y1 = if back { y } else { to.1 }
+        }
+    }
+    out
+}
+
+/// The point nearest to (`px`, `py`) that lies level, upright or slanted from (`x`, `y`).
+fn straight(x: f64, y: f64, px: f64, py: f64) -> (f64, f64) {
+    let dx = px - x
+    let dy = py - y
+    let a = std.f64.abs(dx)
+    let b = std.f64.abs(dy)
+    if a > b * 2.4 { return (px, y) }
+    if b > a * 2.4 { return (x, py) }
+    let d = (a + b) / 2.0
+    (x + (if dx < 0.0 { 0.0 - d } else { d }), y + (if dy < 0.0 { 0.0 - d } else { d }))
+}
+
+pub fn finish_mark(mut s: State) {
+    let .Some(m) = s.hand.draft.clone() else { return }
+    s.hand.draft = .None
+    let done = m.clone()
+    let long = std.f64.abs(m.x1 - m.x0) + std.f64.abs(m.y1 - m.y0)
+    if m.kind is .Free {
+        if m.path.len() == 2 { done.path.push(m.path[0] + 0.1); done.path.push(m.path[1]) }
+    } else if long < 4.0 {
+        // A click with the magnifier puts it beside the spot; elsewhere it was a slip.
+        if !(m.kind is .Lens) { return }
+        let r = m.round() * s.doc_scale
+        let right = m.x0 + r * 2.6 < s.page.crop.w
+        let below = m.y0 - r * 2.2 < 0.0
+        done.x1 = m.x0 + (if right { r * 1.5 } else { r * -1.5 })
+        done.y1 = m.y0 + (if below { r * 1.2 } else { r * -1.2 })
+    }
+    commit(mut s, done)
+    s.hand.mark = .Some(s.page.marks.len() - 1)
+}
+
+/// A mark with an edge, an end or its bend pulled.
+pub fn stretched(m: Mark, knob: u64, dx: f64, dy: f64, px: f64, py: f64, mods: ui.Mods) -> Mark {
+    let out = m.clone()
+    if m.kind.is_area() {
+        let a = m.area()
+        let l = if knob & LEFT != 0 { a.x + dx } else { a.x }
+        let t = if knob & TOP != 0 { a.y + dy } else { a.y }
+        let r = if knob & RIGHT != 0 { a.x + a.w + dx } else { a.x + a.w }
+        let b = if knob & BOTTOM != 0 { a.y + a.h + dy } else { a.y + a.h }
+        // Pictures keep their proportions, unless Shift is held.
+        if m.kind is .Picture && !mods.shift && a.w > 0.0 && a.h > 0.0 {
+            let k = std.num.max(0.05, if knob & (LEFT | RIGHT) != 0 { (r - l) / a.w } else { (b - t) / a.h })
+            let w = a.w * k
+            let h = a.h * k
+            return m.with_area(Area { x: if knob & LEFT != 0 { r - w } else { l }, y: if knob & TOP != 0 { a.y + a.h - h } else { a.y }, w, h })
+        }
+        out.x0 = l
+        out.y0 = t
+        out.x1 = r
+        out.y1 = b
+        return out
+    }
+    match knob {
+        1 => {
+            let p = if mods.shift { straight(m.x1, m.y1, px, py) } else { (px, py) }
+            out.x0 = p.0
+            out.y0 = p.1
+        }
+        2 => {
+            let p = if mods.shift { straight(m.x0, m.y0, px, py) } else { (px, py) }
+            out.x1 = p.0
+            out.y1 = p.1
+        }
+        _ => {
+            // How far the pointer is from the straight line, to its side.
+            let ex = m.x1 - m.x0
+            let ey = m.y1 - m.y0
+            let len = std.num.max(std.f64.sqrt(ex * ex + ey * ey), 1.0)
+            let off = ((py - m.y0) * ex - (px - m.x0) * ey) / len
+            // Nearly straight is meant to be straight.
+            out.value = if std.f64.abs(off) < len * 0.02 { 0.0 } else { off }
+        }
+    }
+    out
+}
+
+/// Puts a changed mark in the place of the selected one. The first change of a drag is kept for undo.
+pub fn reshape(mut s: State, first: bool, m: Mark) {
+    let .Some(i) = s.hand.mark else { return }
+    if first { remember(mut s) }
+    s.page.marks[i] = m.clone()
+    s.todo.push(.Marks)
+    s.stale = true
+}
+
+/// Changes how the selected mark looks.
+pub fn restyle(mut s: State, change: |mut Mark| -> ()) {
+    s.todo.push(.Apply)
+    let .Some(m) = s.marked() else { return }
+    change(mut m)
+    // Letters are measured again, and that is no step of its own for undo.
+    reshape(mut s, s.hand.caret is .None, m)
+    if m.kind is .Text { s.todo.push(.MeasureText) }
+}
+
+pub fn darken(mut s: State) {
+    remember(mut s)
+    let d = s.dark
+    for i in 0..s.page.marks.len() { if s.page.marks[i].kind is .Spot { s.page.marks[i].value = d } }
+    s.todo.push(.Marks)
+    s.stale = true
+}
+
+/// Hides an area in one of the looks of `Kind.Hide`.
+pub fn cover(mut s: State, a: Area, look: u64) {
+    let m = s.new_mark(.Hide, a.x, a.y).with_area(a)
+    m.style = look
+    commit(mut s, m)
+    s.hand.rest()
+}
+
+pub fn type_text(mut s: State, t: str) {
+    let .Some(m) = s.marked() else { return }
+    let .Some(at) = s.hand.caret else { return }
+    let text = m.text[0..at].clone()
+    text.push(t)
+    let now = text.len()
+    text.push(m.text[at..m.text.len()])
+    m.text = move text
+    s.hand.caret = .Some(now)
+    reshape(mut s, false, m)
+    s.todo.push(.MeasureText)
+}
+
+pub fn erase_letter(mut s: State) {
+    let .Some(m) = s.marked() else { return }
+    let .Some(at) = s.hand.caret else { return }
+    if at == 0 { return }
+    let from = at - 1
+    while !m.text.is_char_boundary(from) { from -= 1 }
+    let text = m.text[0..from].clone()
+    text.push(m.text[at..m.text.len()])
+    m.text = move text
+    s.hand.caret = .Some(from)
+    reshape(mut s, false, m)
+    s.todo.push(.MeasureText)
+}
+
+/// Ends writing. A text without letters goes away.
+pub fn stop_typing(mut s: State) {
+    if s.hand.caret is .None { return }
+    s.hand.caret = .None
+    s.stale = true
+    if s.marked() is .Some(m) && m.text.trim().is_empty() && s.hand.mark is .Some(i) {
+        s.page.marks = without(s.page.marks, i)
+        s.hand.mark = .None
+    }
+    s.todo.push(.Marks)
+}
+
+/// The nearest of the lines `at` to one of the places `own`, and how far that place must go to be on it.
+fn nearest(own: Vec<f64>, at: Vec<f64>, near: f64) -> Option<(f64, f64)> {
+    let best: Option<(f64, f64)> = .None
+    let least = near
+    for o in own {
+        for line in at {
+            let d = std.f64.abs(line - o)
+            if d <= least { least = d; best = .Some((line - o, line)) }
+        }
+    }
+    best
+}
+
+/// The edges and middles that something catches on: those of the picture and of all marks but one.
+fn State.lines(s: State, but: Option<u64>) -> (Vec<f64>, Vec<f64>) {
+    let xs: Vec<f64> = [0.0, s.page.crop.w / 2.0, s.page.crop.w]
+    let ys: Vec<f64> = [0.0, s.page.crop.h / 2.0, s.page.crop.h]
+    for i in 0..s.page.marks.len() {
+        let m = s.page.marks[i].clone()
+        if but == Option<u64>.Some(i) || m.kind is .Free | .Lens { continue }
+        if m.kind is .Guide {
+            if m.style == 1 { xs.push(m.x0) } else { ys.push(m.y0) }
+            continue
+        }
+        let a = m.area()
+        for x in [a.x, a.x + a.w / 2.0, a.x + a.w] { xs.push(x) }
+        for y in [a.y, a.y + a.h / 2.0, a.y + a.h] { ys.push(y) }
+    }
+    (xs, ys)
+}
+
+fn State.reach(s: State) -> f64 { 5.0 * s.scale.to_f64() / s.camera.zoom }
+
+/// Where the corner of an area lands that is drawn from (`x`, `y`). It also catches on the size of its like.
+pub fn catch_point(mut s: State, kind: Kind, x: f64, y: f64, px: f64, py: f64) -> (f64, f64) {
+    s.hand.caught_x = .None
+    s.hand.caught_y = .None
+    if !s.settings.snap || !kind.is_area() { return (px, py) }
+    let all = s.lines(.None)
+    let bx = nearest([px], all.0, s.reach())
+    let by = nearest([py], all.1, s.reach())
+    s.hand.caught_x = if bx is .Some(b) { .Some(b.1) } else { .None }
+    s.hand.caught_y = if by is .Some(b) { .Some(b.1) } else { .None }
+    let out = (if bx is .Some(b) { px + b.0 } else { px }, if by is .Some(b) { py + b.0 } else { py })
+    let wide: Vec<f64> = []
+    let high: Vec<f64> = []
+    for m in s.page.marks {
+        if m.kind != kind { continue }
+        let a = m.area()
+        wide.push(if px < x { x - a.w } else { x + a.w })
+        high.push(if py < y { y - a.h } else { y + a.h })
+    }
+    if bx is .None && nearest([px], wide, s.reach()) is .Some(b) { out.0 = px + b.0 }
+    if by is .None && nearest([py], high, s.reach()) is .Some(b) { out.1 = py + b.0 }
+    out
+}
+
+/// How far a mark that is moved still has to go to be in line with others.
+pub fn catch_mark(mut s: State, m: Mark) -> (f64, f64) {
+    s.hand.caught_x = .None
+    s.hand.caught_y = .None
+    if !s.settings.snap || m.kind is .Free | .Guide | .Span { return (0.0, 0.0) }
+    let all = s.lines(s.hand.mark)
+    let a = if m.kind is .Counter { Area { x: m.x0, y: m.y0 } } else { m.area() }
+    let bx = nearest([a.x, a.x + a.w / 2.0, a.x + a.w], all.0, s.reach())
+    let by = nearest([a.y, a.y + a.h / 2.0, a.y + a.h], all.1, s.reach())
+    s.hand.caught_x = if bx is .Some(b) { .Some(b.1) } else { .None }
+    s.hand.caught_y = if by is .Some(b) { .Some(b.1) } else { .None }
+    (if bx is .Some(b) { b.0 } else { 0.0 }, if by is .Some(b) { b.0 } else { 0.0 })
+}

@@ -1,0 +1,164 @@
+/// What the user can change, and how it is written to `config.json`.
+namespace stain
+
+/// What has a shortcut, in the order of `bs_shoot`, which counts from 1. The last one isn't a capture.
+@derive(Copy, Eq, Show)
+pub enum Act { Area, Full, Window, Active, Repeat, Delayed, Scroll, Read, Clipboard }
+
+pub const ACTS: [Act; 9] = [.Area, .Full, .Window, .Active, .Repeat, .Delayed, .Scroll, .Read, .Clipboard]
+
+pub fn Act.index(a: Act) -> u64 {
+    match a { .Area => 0, .Full => 1, .Window => 2, .Active => 3, .Repeat => 4, .Delayed => 5, .Scroll => 6, .Read => 7, .Clipboard => 8 }
+}
+
+pub fn Act.label(a: Act) -> str {
+    match a {
+        .Area => "Area"
+        .Full => "Full screen"
+        .Window => "Window you pick"
+        .Active => "Active window"
+        .Repeat => "Last area again"
+        .Delayed => "Full screen after a delay"
+        .Scroll => "Scrolling capture"
+        .Read => "Read text or a QR code"
+        .Clipboard => "Load from the clipboard"
+    }
+}
+
+/// Where a capture goes first.
+@derive(std.Json, Copy, Eq, Show)
+pub enum After { Editor, Thumbnail }
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Format { Auto, Png, Jpeg }
+
+/// What closing the editor with Escape does on the way.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Leave { Close, Copy, Save, Both }
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Notes { Own, System, None }
+
+/// Whether the pointer is in the picture; `Auto` keeps it in full screens only.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Pointer { Auto, Always, Never }
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Behind { Shadow, Trimmed, Plain, Wallpaper }
+
+/// A shortcut: a macOS virtual key code and `MOD_` bits. Without any of those it is off.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Hot {
+    pub key: u32 = 0
+    pub mods: u32 = 0
+}
+
+pub fn Hot.on(h: Hot) -> bool { h.mods & (MOD_CMD | MOD_OPT | MOD_CTRL) != 0 && h.key < 128 }
+
+@derive(std.Json, Eq, Show)
+pub struct Settings {
+    pub after: After = .Editor
+    pub auto_copy: bool = false
+    pub auto_save: bool = false
+    /// Keeps the thumbnail until it is used or closed.
+    pub thumbnail_stays: bool = false
+    /// Empty for Pictures/BloodStain.
+    pub folder: str = ""
+    pub format: Format = .Auto
+    /// Saves one pixel per point instead of the two of a Retina screen.
+    pub half_size: bool = false
+    pub escape: Leave = .Close
+    pub notes: Notes = .Own
+    pub pointer: Pointer = .Auto
+    pub behind_window: Behind = .Shadow
+    /// Areas are selected with macOS's own selector, without freezing the screen.
+    pub system_selector: bool = false
+    pub lens: bool = false
+    /// Seconds.
+    pub delay: u64 = 3
+    pub menu_bar: bool = true
+    /// Keeps the editor above other windows.
+    pub on_top: bool = false
+    pub color_format: ColorFormat = .Hex
+    /// Measures in points; otherwise in pixels.
+    pub in_points: bool = true
+    /// What new drawings look like: their color, the highlighter's, and a size from 1 to 5.
+    pub ink: u32 = 0xdc1f3a
+    pub marker: u32 = 0xffe100
+    pub weight: u64 = 2
+    /// Drawings catch on the edges of others.
+    pub snap: bool = true
+    /// Blood all around the picture, instead of only as accents.
+    pub full_blood: bool = false
+    /// Opens pictures at 100%, even when they don't fit.
+    pub actual_size: bool = false
+    /// The language to read, or empty to find out, and whether what is read keeps its lines.
+    pub language: str = ""
+    pub line_breaks: bool = true
+    /// Pixels, and 0 to 2.
+    pub scroll_limit: u64 = 20000
+    pub scroll_speed: u64 = 1
+    pub file_name: str = "BloodStain {date} at {time}"
+    /// Whether `bloodstain://` addresses are obeyed.
+    pub addresses: bool = false
+    /// One for each of `ACTS`. Control and Shift stay clear of AeroSpace and of Shottr.
+    pub shortcuts: Vec<Hot> = default_shortcuts()
+}
+
+pub const MOD_CMD: u32 = 1
+pub const MOD_SHIFT: u32 = 2
+pub const MOD_OPT: u32 = 4
+pub const MOD_CTRL: u32 = 8
+
+pub fn default_shortcuts() -> Vec<Hot> {
+    let mods = MOD_CTRL | MOD_SHIFT
+    [Hot { key: 7, mods }, Hot { key: 3, mods }, Hot { key: 13, mods }, Hot { key: 0, mods }, Hot { key: 15, mods }, Hot { key: 2, mods }
+        Hot { key: 1, mods }, Hot { key: 17, mods }, Hot { key: 9, mods }]
+}
+
+/// Reads the text of `config.json`, putting right what is out of range.
+pub fn settings_of(text: str) -> Settings fails { std.json.Bad } {
+    let s: Settings = std.json.decode<Settings>(text)?
+    if s.delay > 60 { s.delay = 60 }
+    s.scroll_limit = std.num.clamp(s.scroll_limit, 5000, 200000)
+    s.scroll_speed = std.num.min(s.scroll_speed, 2)
+    let all = default_shortcuts()
+    for i in 0..all.len() { if i < s.shortcuts.len() { all[i] = s.shortcuts[i] } }
+    s.shortcuts = move all
+    s
+}
+
+pub fn Settings.text(s: Settings) -> str fails { std.json.Bad } {
+    let out = std.json.format_pretty(std.json.encode(s))?
+    if !out.ends_with("\n") { out.push("\n") }
+    out
+}
+
+/// The shortcut as macOS writes it.
+pub fn Hot.label(h: Hot) -> str {
+    let out = ""
+    if h.mods & MOD_CTRL != 0 { out.push("⌃") }
+    if h.mods & MOD_OPT != 0 { out.push("⌥") }
+    if h.mods & MOD_SHIFT != 0 { out.push("⇧") }
+    if h.mods & MOD_CMD != 0 { out.push("⌘") }
+    for (code, name) in KEY_NAMES {
+        if code == h.key { out.push(name); return out }
+    }
+    out.push("key ${h.key}")
+    out
+}
+
+/// macOS virtual key codes of the letters and digits on a US keyboard.
+const KEY_NAMES: [(u32, str); 37] = [
+    (0, "A"), (11, "B"), (8, "C"), (2, "D"), (14, "E"), (3, "F"), (5, "G"), (4, "H"), (34, "I"), (38, "J"),
+    (40, "K"), (37, "L"), (46, "M"), (45, "N"), (31, "O"), (35, "P"), (12, "Q"), (15, "R"), (1, "S"), (17, "T"),
+    (32, "U"), (9, "V"), (13, "W"), (7, "X"), (16, "Y"), (6, "Z"), (18, "1"), (19, "2"), (20, "3"), (21, "4"),
+    (23, "5"), (22, "6"), (26, "7"), (28, "8"), (25, "9"), (29, "0"), (49, "Space"),
+]
+
+pub fn key_code(name: str) -> Option<u32> {
+    for (code, n) in KEY_NAMES {
+        if n.eq(name) { return .Some(code) }
+    }
+    .None
+}

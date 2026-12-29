@@ -1,0 +1,60 @@
+/// `bloodstain://` addresses, with which other apps and scripts can ask for things. They follow Shottr's.
+namespace stain
+
+/// What happens to a capture that was asked for this way, instead of what the settings say.
+@derive(Copy, Eq, Show)
+pub enum Then { Copy, Save, Edit, Thumbnail }
+
+@derive(Copy, Eq, Show)
+pub enum Ask { Shoot(Act), ScrollUp, Delayed(u64), Append, Show, Settings, File }
+
+@derive(Eq, Show)
+pub struct Order {
+    pub ask: Ask
+    pub then: Vec<Then> = []
+}
+
+pub fn order_of(address: str) -> Option<Order> {
+    let head = "bloodstain://"
+    if !address.starts_with(head) { return .None }
+    let rest = address[head.len()..address.len()].clone()
+    let both = rest.split("?")
+    let path = both[0].clone()
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let delay = "grab/delayed="
+    let ask: Ask = if path.starts_with(delay) {
+        let .Some(n) = (try std.num.parse_u64(path[delay.len()..path.len()])).ok() else { return .None }
+        .Delayed(std.num.clamp(n, 1, 60))
+    } else {
+        match path {
+            "grab/area" => .Shoot(.Area)
+            "grab/fullscreen" => .Shoot(.Full)
+            "grab/window" => .Shoot(.Window)
+            "grab/repeat" => .Shoot(.Repeat)
+            "grab/delayed" => .Shoot(.Delayed)
+            "grab/scrolling" => .Shoot(.Scroll)
+            "grab/scrolling/reverse" => .ScrollUp
+            "grab/append" => .Append
+            "ocr" => .Shoot(.Read)
+            "load/clipboard" => .Shoot(.Clipboard)
+            "load/file" => .File
+            "show" => .Show
+            "settings" => .Settings
+            _ => return .None
+        }
+    }
+    let out = Order { ask }
+    if both.len() > 1 && both[1].starts_with("then=") {
+        let words = both[1][5..both[1].len()].clone()
+        for word in words.split(",") {
+            match word {
+                "copy" => out.then.push(.Copy)
+                "save" => out.then.push(.Save)
+                "edit" => out.then.push(.Edit)
+                "thumbnail" => out.then.push(.Thumbnail)
+                _ => {}
+            }
+        }
+    }
+    .Some(out)
+}

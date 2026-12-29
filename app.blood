@@ -1,0 +1,417 @@
+/// State, and how it reacts to each message. What touches the system is left as an `Effect` for `main.blood`.
+namespace stain
+
+pub const START_W: f32 = 960.0
+pub const START_H: f32 = 640.0
+/// The height of the bar above the picture.
+pub const BAR: f32 = 44.0
+
+@derive(Copy, Eq)
+pub enum Win { Editor, Settings }
+
+pub enum Msg {
+    /// The editor's window has another size.
+    Resized(ui.WindowInfo)
+    Pan { dx: f32, dy: f32 }
+    /// Zooms by a factor around a point of the view.
+    Zoom { by: f64, x: f64, y: f64 }
+    /// A captured or opened picture has become the document.
+    Opened { w: u64, h: u64, scale: f64, fresh: bool, number: u64 = 0 }
+    /// The mouse on the picture, in points of the view.
+    Down { button: ui.Button, clicks: u32, x: f32, y: f32, mods: ui.Mods }
+    Move { x: f32, y: f32, mods: ui.Mods }
+    Up { x: f32, y: f32, mods: ui.Mods }
+    Edit(Edit)
+    Draft(str)
+    /// Letters for the text being written.
+    Typed(str)
+    /// Takes the typed width.
+    ResizeTyped
+    Shoot(Act)
+    /// Copies the selection, or the whole picture and closes the editor.
+    Copy
+    Save
+    SaveAs
+    Show
+    Escape
+    Close
+    CopyAll
+    OpenFile
+    Paste
+    Print
+    ShowSettings
+    CloseSettings
+    Tab(Tab)
+    Set(Change)
+    /// Starts or stops listening for the shortcut of a capture.
+    Record(Option<Act>)
+    Recorded(Hot)
+    ChooseFolder
+    /// What the pointer is on, for the tip beside it; empty when nothing.
+    Tip(str)
+    FileName(str)
+    /// The picture before this one, or the one after.
+    Turn(i64)
+    Order(Order)
+    /// Something waits in the queue of `Mac`.
+    Ready
+    Nothing
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Capture, After, Shortcuts, General }
+
+/// One changed setting.
+@derive(Copy)
+pub enum Change {
+    After(After)
+    AutoCopy
+    AutoSave
+    ThumbnailStays
+    UsualFolder
+    Format(Format)
+    HalfSize
+    Escape(Leave)
+    Notes(Notes)
+    Pointer(Pointer)
+    Behind(Behind)
+    SystemSelector
+    Lens
+    Delay(i64)
+    MenuBar
+    OnTop
+    NextColorFormat
+    Units
+    Snap
+    FullBlood
+    ActualSize
+    NextLanguage
+    LineBreaks
+    ScrollLimit(i64)
+    ScrollSpeed(u64)
+    Addresses
+    Login
+    Shortcut(Act, Hot)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Effect {
+    Shoot(Act)
+    Drain
+    /// The whole picture, or a part of it.
+    Copy(Option<Area>)
+    /// Shows another part or raster, or only what is drawn on it, which has changed.
+    Page
+    Tip
+    Read(Option<Area>)
+    PickColor(u32)
+    Print
+    ScrollUp
+    Delayed(u64)
+    Login(bool)
+    /// How much blood there is.
+    Dress
+    /// Brings a document back, or lets go of it.
+    Recall(u64)
+    Forget(u64)
+    Marks
+    MeasureText
+    Bake
+    /// Captures an area, or takes the clipboard, to put it on the page.
+    AddArea
+    AddPasted
+    /// Reads what is under the pointer.
+    Look
+    Flood { x: f64, y: f64 }
+    Snap { area: Area, edges: u64, hint: bool }
+    Contrast(Area)
+    CopyColor(Pick)
+    Turn(bool)
+    Resize { w: u64, h: u64 }
+    OpenFile
+    Paste
+    OnTop
+    Save
+    SaveAs
+    Thumbnail
+    Fit
+    Front
+    FrontSettings
+    Apply
+    Keys
+    ChooseFolder
+}
+
+fn no_looks() -> Vec<u64> { Vec.filled(20, 0) }
+
+fn view_height() -> f32 { START_H - BAR }
+
+/// A document that can be brought back, with what was drawn on it.
+@derive(Eq, Show)
+pub struct Shelved {
+    pub number: u64
+    pub page: Page
+    pub scale: f64
+}
+
+const SHELF: u64 = 6
+
+pub struct State {
+    /// Whether the editor and the settings are on screen.
+    pub open: bool = false
+    pub prefs: bool = false
+    pub tab: Tab = .Capture
+    pub recording: Option<Act> = .None
+    /// Shortcuts another app or macOS already holds.
+    pub refused: Vec<Act> = []
+    pub settings: Settings = Settings {}
+    pub page: Page = Page {}
+    pub past: Vec<Page> = []
+    pub undone: Vec<Page> = []
+    pub hand: Hand = Hand {}
+    /// The look last used for each kind of mark, by its number, and how dark spotlights leave the rest.
+    pub looks: Vec<u64> = no_looks()
+    pub dark: f64 = 0.6
+    pub tip: str = ""
+    /// The codes of the languages that can be read, and an example of a file's name.
+    pub languages: Vec<str> = []
+    pub sample: str = ""
+    pub login: bool = false
+    /// The last documents, this one among them at `at`.
+    pub shelf: Vec<Shelved> = []
+    pub at: u64 = 0
+    /// What an address asked to be done with the next capture.
+    pub then: Vec<Then> = []
+    /// The capture going on is for a picture to put on the page.
+    pub adding: bool = false
+    /// The width typed into the panel for a new size.
+    pub draft: str = ""
+    /// Pixels per point of the screen the picture came from.
+    pub doc_scale: f64 = 1.0
+    /// The size of the view in points, and pixels per point.
+    pub w: f32 = START_W
+    pub h: f32 = view_height()
+    pub scale: f32 = 2.0
+    pub camera: Camera = Camera {}
+    /// The user chose the zoom or place, so a new window size leaves it alone.
+    pub moved: bool = false
+    /// The view must be painted again.
+    pub stale: bool = true
+    pub todo: Vec<Effect> = []
+}
+
+pub fn State.has_doc(s: State) -> bool { s.page.raster > 0 }
+
+pub fn update(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) { react(mut s, move msg) }
+
+pub fn react(mut s: State, move msg: Msg) {
+    let k = s.scale.to_f64()
+    match move msg {
+        .Resized(i) => {
+            let h = i.h - BAR
+            if i.w <= 0.0 || h <= 0.0 || (i.w == s.w && h == s.h && i.scale == s.scale) { return }
+            s.w = i.w
+            s.h = h
+            s.scale = i.scale
+            if !s.moved { place(mut s) }
+            s.stale = true
+        }
+        .Pan { dx, dy } => look(mut s, s.camera.panned(dx.to_f64() * k, dy.to_f64() * k))
+        .Zoom { by, x, y } => look(mut s, s.camera.zoomed(by, x * k, y * k))
+        .Opened { w, h, scale, fresh, number } => {
+            stop_typing(mut s)
+            if s.at < s.shelf.len() { s.shelf[s.at].page = s.page.clone() }
+            s.page = Page.whole(1, w, h)
+            s.past = []
+            s.undone = []
+            s.hand = Hand {}
+            s.doc_scale = scale
+            s.shelf.push(Shelved { number, page: s.page.clone(), scale })
+            if s.shelf.len() > SHELF {
+                s.todo.push(.Forget(s.shelf[0].number))
+                s.shelf = s.shelf.slice(1, s.shelf.len())
+            }
+            s.at = s.shelf.len() - 1
+            s.moved = false
+            place(mut s)
+            s.stale = true
+            if fresh && !s.then.is_empty() {
+                let window = false
+                for t in std.mem.take(mut s.then) {
+                    match t { .Copy => s.todo.push(.Copy(.None)), .Save => s.todo.push(.Save), .Thumbnail => s.todo.push(.Thumbnail), .Edit => window = true }
+                }
+                if window || s.open { show(mut s) }
+                return
+            }
+            if fresh {
+                if s.settings.auto_copy { s.todo.push(.Copy(.None)) }
+                if s.settings.auto_save { s.todo.push(.Save) }
+            }
+            // An open editor would show the new picture anyway.
+            if fresh && s.settings.after == .Thumbnail && !s.open { s.todo.push(.Thumbnail) } else { show(mut s) }
+        }
+        .Shoot(a) => s.todo.push(.Shoot(a))
+        .Down { button, clicks, x, y, mods } => if s.has_doc() { press(mut s, button, clicks, x.to_f64() * k, y.to_f64() * k, mods) }
+        .Move { x, y, mods } => if s.has_doc() { point(mut s, x.to_f64() * k, y.to_f64() * k, mods) }
+        .Up { x, y, mods } => if s.has_doc() { point(mut s, x.to_f64() * k, y.to_f64() * k, mods); release(mut s) }
+        .Edit(e) => if s.has_doc() { edit(mut s, e) }
+        .Copy => if s.has_doc() {
+            stop_typing(mut s)
+            s.todo.push(.Copy(s.hand.selected))
+            if s.hand.selected is .None { s.open = false }
+        }
+        .Draft(t) => s.draft = move t
+        .Typed(t) => type_text(mut s, t)
+        .ResizeTyped => {
+            let typed = std.num.parse_u64(s.draft.trim()) ?? 0
+            let w = if s.settings.in_points { (typed.to_f64() * s.doc_scale).to_u64() } else { typed }
+            if w > 0 && w <= 32768 { edit(mut s, .Resize { w, h: s.scaled_height(w) }) }
+        }
+        .CopyAll => if s.has_doc() { s.todo.push(.Copy(.None)) }
+        .OpenFile => s.todo.push(.OpenFile)
+        .Paste => s.todo.push(.Paste)
+        .Print => if s.has_doc() { stop_typing(mut s); s.todo.push(.Print) }
+        .Save => if s.has_doc() { s.todo.push(.Save) }
+        .SaveAs => if s.has_doc() { s.todo.push(.SaveAs) }
+        .Show => show(mut s)
+        .Escape => {
+            if s.hand.is_busy() { back_off(mut s); return }
+            if s.has_doc() && s.open {
+                if s.settings.escape == .Copy || s.settings.escape == .Both { s.todo.push(.Copy(.None)) }
+                if s.settings.escape == .Save || s.settings.escape == .Both { s.todo.push(.Save) }
+            }
+            s.open = false
+        }
+        .Close => s.open = false
+        .ShowSettings => { s.prefs = true; s.todo.push(.FrontSettings) }
+        .CloseSettings => { s.prefs = false; s.recording = .None }
+        .Tab(t) => { s.tab = t; s.recording = .None }
+        .Record(a) => s.recording = if s.recording == a { .None } else { a }
+        .Recorded(hot) => {
+            let .Some(a) = s.recording else { return }
+            s.recording = .None
+            // Two captures can't share a shortcut: the newer one gets it.
+            for b in ACTS { if b != a && s.settings.shortcuts[b.index()] == hot { s.settings.shortcuts[b.index()] = Hot {} } }
+            change(mut s, .Shortcut(a, hot))
+        }
+        .Set(c) => change(mut s, c)
+        .Tip(t) => if t != s.tip { s.tip = move t; s.todo.push(.Tip) }
+        .FileName(t) => { s.settings.file_name = move t; s.todo.push(.Apply) }
+        .Turn(by) => turn_to(mut s, by)
+        .Order(o) => {
+            if !s.settings.addresses { return }
+            s.then = o.then.clone()
+            match o.ask {
+                .Shoot(a) => s.todo.push(.Shoot(a))
+                .ScrollUp => s.todo.push(.ScrollUp)
+                .Delayed(n) => s.todo.push(.Delayed(n))
+                .Append => if s.has_doc() { edit(mut s, .AddArea) } else { s.todo.push(.Shoot(.Area)) }
+                .Show => show(mut s)
+                .Settings => react(mut s, .ShowSettings)
+                .File => s.todo.push(.OpenFile)
+            }
+        }
+        .ChooseFolder => s.todo.push(.ChooseFolder)
+        .Ready => s.todo.push(.Drain)
+        .Nothing => {}
+    }
+}
+
+/// The height that goes with a new width.
+pub fn State.scaled_height(s: State, w: u64) -> u64 {
+    std.num.max(1, (s.page.crop.h * w.to_f64() / s.page.crop.w + 0.5).to_u64())
+}
+
+/// Goes to another of the last documents.
+fn turn_to(mut s: State, by: i64) {
+    let to = s.at.to_i64() + by
+    if to < 0 || to >= s.shelf.len().to_i64() { return }
+    stop_typing(mut s)
+    s.shelf[s.at].page = s.page.clone()
+    s.at = to.to_u64()
+    s.page = s.shelf[s.at].page.clone()
+    s.doc_scale = s.shelf[s.at].scale
+    s.past = []
+    s.undone = []
+    s.hand.rest()
+    s.moved = false
+    place(mut s)
+    s.todo.push(.Recall(s.shelf[s.at].number))
+    s.todo.push(.Page)
+    show(mut s)
+}
+
+fn show(mut s: State) {
+    s.open = true
+    s.stale = true
+    if s.has_doc() { s.todo.push(.Fit) }
+    s.todo.push(.Front)
+}
+
+fn change(mut s: State, c: Change) {
+    match c {
+        .After(x) => s.settings.after = x
+        .AutoCopy => s.settings.auto_copy = !s.settings.auto_copy
+        .AutoSave => s.settings.auto_save = !s.settings.auto_save
+        .ThumbnailStays => s.settings.thumbnail_stays = !s.settings.thumbnail_stays
+        .UsualFolder => s.settings.folder = ""
+        .Format(x) => s.settings.format = x
+        .HalfSize => s.settings.half_size = !s.settings.half_size
+        .Escape(x) => s.settings.escape = x
+        .Notes(x) => s.settings.notes = x
+        .Pointer(x) => s.settings.pointer = x
+        .Behind(x) => s.settings.behind_window = x
+        .SystemSelector => s.settings.system_selector = !s.settings.system_selector
+        .Lens => s.settings.lens = !s.settings.lens
+        .Delay(by) => s.settings.delay = std.num.clamp(s.settings.delay.to_i64() + by, 1, 60).to_u64()
+        .MenuBar => s.settings.menu_bar = !s.settings.menu_bar
+        .OnTop => { s.settings.on_top = !s.settings.on_top; s.todo.push(.OnTop) }
+        .NextColorFormat => s.settings.color_format = s.settings.color_format.next()
+        .Units => { s.settings.in_points = !s.settings.in_points; s.stale = true }
+        .Snap => s.settings.snap = !s.settings.snap
+        .FullBlood => {
+            s.settings.full_blood = !s.settings.full_blood
+            if !s.moved { place(mut s) }
+            s.stale = true
+            s.todo.push(.Dress)
+        }
+        .ActualSize => s.settings.actual_size = !s.settings.actual_size
+        .NextLanguage => {
+            let next: u64 = 0
+            for i in 0..s.languages.len() { if s.languages[i] == s.settings.language { next = i + 1 } }
+            s.settings.language = if next < s.languages.len() { s.languages[next].clone() } else { "" }
+        }
+        .LineBreaks => s.settings.line_breaks = !s.settings.line_breaks
+        .ScrollLimit(by) => s.settings.scroll_limit = std.num.clamp(s.settings.scroll_limit.to_i64() + by, 5000, 200000).to_u64()
+        .ScrollSpeed(n) => s.settings.scroll_speed = std.num.min(n, 2)
+        .Addresses => s.settings.addresses = !s.settings.addresses
+        .Login => s.todo.push(.Login(!s.login))
+        .Shortcut(a, hot) => { s.settings.shortcuts[a.index()] = hot; s.todo.push(.Keys) }
+    }
+    s.todo.push(.Apply)
+}
+
+pub fn look(mut s: State, c: Camera) {
+    s.camera = c
+    s.moved = true
+    s.stale = true
+}
+
+/// The room around a picture when there is blood there, in points.
+pub fn State.margin(s: State) -> f64 { if s.settings.full_blood { 36.0 } else { 0.0 } }
+
+/// Shows the whole picture, at most as large as it was on its screen.
+pub fn fit(mut s: State) {
+    let k = s.scale.to_f64()
+    let m = s.margin() * k
+    let c = Camera.fit_area(s.page.outer(s.doc_scale), s.w.to_f64() * k - m * 2.0, s.h.to_f64() * k - m * 2.0, k / s.doc_scale)
+    s.camera = c.panned(0.0 - m, 0.0 - m)
+}
+
+/// Shows a picture as the settings want it at first.
+pub fn place(mut s: State) {
+    fit(mut s)
+    let k = s.scale.to_f64()
+    let actual = k / s.doc_scale
+    if s.settings.actual_size && s.camera.zoom < actual { s.camera = s.camera.zoomed(actual / s.camera.zoom, s.w.to_f64() * k / 2.0, s.h.to_f64() * k / 2.0) }
+}

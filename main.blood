@@ -1,0 +1,435 @@
+/// Runs BloodStain: the window loop, and the effects `react` asks for.
+namespace stain
+
+const EDITOR: str = "BloodStain"
+const PREFS: str = "BloodStain Settings"
+const FONTS: [(u8, str); 4] = [
+    (F_TEXT, "OpenMono-SemiCondensed"), (F_MEDIUM, "OpenMono-SemiCondensedMedium"),
+    (F_TITLE, "OpenMono-Medium"), (F_HEAD, "OpenMonoKinky-SemiCondensedSemiBold"),
+]
+
+/// What the loop keeps for itself, apart from what is drawn.
+struct Host {
+    config: str
+    /// Readable when `Mac` has queued something.
+    events: i32 = -1
+    /// Whether the settings window was there at the last turn, and whether the Dock icon is.
+    prefs: bool = false
+    dock: bool = false
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, Mac } {
+        let state = Mac.init(std.sys.Env.var("BLOODSTAIN_HOME") ?? "")
+        if state != 0 {
+            std.sys.Stdio.eprintln(if state == 1 { "BloodStain is already running." } else { "BloodStain can't use its data folder." })
+            return if state == 1 { 0 } else { 1 }
+        }
+        run()
+        0
+    }
+}
+
+fn shell(s: State, events: i32, probing: bool, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Editor, EDITOR, ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size.new(START_W, START_H), min: .Some(ui.app.Size.new(MIN_W, 280.0)), visible: s.open }
+        capacity: 512
+    })
+    sh.on_change { i => .Resized(i) }
+    sh.on_close(.Close)
+    if s.prefs {
+        sh.window_with(.Settings, PREFS, ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(PREFS_W, PREFS_H) }, capacity: 512 })
+        sh.on_close(.CloseSettings)
+    }
+    if events >= 0 { sh.fd(events, .Ready) }
+    if probing { sh.every("probe", std.time.millis(200), .Nothing) }
+}
+
+fn run() needs { ui.WindowHost, ui.MacUnsafeHost, Mac, std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let s = State {}
+    let h = Host { config: "${mac_text(TEXT_DIR)}/config.json" }
+    s.settings = read_settings(h.config)
+    let picture = std.sys.Env.var("BLOODSTAIN_OPEN") ?? ""
+    let probe = Probe { path: std.sys.Env.var("BLOODSTAIN_PROBE") ?? "", act: std.sys.Env.var("BLOODSTAIN_PROBE_ACT") ?? "" }
+    let probing = !probe.path.is_empty()
+    if Mac.doc_open(picture) == 1 { opened(mut s, probe.act.eq("fresh")) }
+    let ready = false
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    r.set_quit_policy(.Explicit)
+    let res = mac_text(TEXT_RES)
+    for (face, file) in FONTS { r.font(face, "$res/fonts/$file.ttf") }
+    while r.next(
+        mut s,
+        { s, mut sh => shell(s, h.events, probing, mut sh) },
+        { w, s, mut v => match w { .Editor => draw_editor(s, mut v), .Settings => draw_settings(s, mut v) } },
+        update,
+    ) {
+        if !ready && r.is_open(.Editor) {
+            ready = true
+            h.events = Mac.open()
+            Mac.float()
+            Mac.drag_zone(HANDLE_X.to_f64(), 7.0, HANDLE_W.to_f64(), BAR.to_f64() - 14.0)
+            r.with_window(.Editor) { mut sh => let _ = sh.set_dock_icon_visible(false) }
+            apply(s.settings)
+            Mac.on_top(flag(s.settings.on_top))
+            Mac.look(flag(s.settings.full_blood))
+            Mac.languages()
+            if !probing { Mac.read_warm() }
+            s.languages = mac_text(TEXT_LANGUAGES).split("\n")
+            s.sample = mac_text(TEXT_SAMPLE)
+            s.login = Mac.login_get() == 1
+            bind(mut r, mut s)
+            r.wake_now()
+        }
+        let there = s.prefs && r.is_open(.Settings)
+        if there && !h.prefs { Mac.float(); Mac.front(PREFS) }
+        h.prefs = there
+        while !s.todo.is_empty() {
+            for e in std.mem.take(mut s.todo) { perform(mut r, mut s, h, e) }
+            r.invalidate_all()
+            r.wake_now()
+        }
+        // In the Dock and the app switcher only while there is a window to switch to.
+        if ready && h.dock != (s.open || s.prefs) {
+            h.dock = !h.dock
+            let on = h.dock
+            r.with_window(.Editor) { mut sh => let _ = sh.set_dock_icon_visible(on) }
+        }
+        if s.open && s.stale && s.has_doc() && r.is_open(.Editor) {
+            s.stale = false
+            paint(mut r, s)
+        } else if probing && ready {
+            if probe.step(mut r, mut s) { r.request_quit() }
+        }
+    }
+}
+
+fn perform(mut r: ui.app.Runner<Win, Msg>, mut s: State, h: Host, e: Effect) needs { ui.WindowHost, Mac, std.sys.Fs } {
+    match e {
+        .Shoot(a) => take(mut s, a)
+        .ScrollUp => shoot(25)
+        .Delayed(n) => {
+            options(s.settings, n)
+            shoot(6)
+            options(s.settings, s.settings.delay)
+        }
+        .Tip => Mac.tip(s.tip)
+        .Read(part) => { let a = part ?? Area {}; Mac.read_page(a.x.to_u64(), a.y.to_u64(), a.w.to_u64(), a.h.to_u64()) }
+        .PickColor(c) => Mac.pick_color(c.to_u64())
+        .Print => Mac.print()
+        .Login(on) => {
+            if Mac.login_set(flag(on)) == 0 { Mac.say("That couldn't be changed. Open BloodStain from Applications and try again.") }
+            s.login = Mac.login_get() == 1
+        }
+        .Dress => Mac.look(flag(s.settings.full_blood))
+        .Recall(n) => { let _ = Mac.doc_recall(n) }
+        .Forget(n) => Mac.doc_forget(n)
+        .Drain => while next_event() is .Some(what) { if heard(mut s, what) { r.request_quit() } }
+        .Copy(part) => {
+            let a = part ?? Area {}
+            let ok = Mac.copy(a.x.to_u64(), a.y.to_u64(), a.w.to_u64(), a.h.to_u64()) == 1
+            Mac.say(if !ok { "The picture couldn't be copied" } else if part is .Some(_) { "Selection copied" } else { "Copied" })
+        }
+        .Page => show_page(s)
+        .Marks => show_marks(s)
+        .MeasureText => if s.marked() is .Some(m) {
+            let out = [0.0f64, 0.0]
+            Mac.text_size(m.text, m.letters(), m.style, mut out)
+            edit(mut s, .Measured(out[0], out[1]))
+        }
+        .Bake => {
+            let raster = Mac.baked()
+            let size = Mac.raster_size()
+            if raster != 0 { edit(mut s, .Baked { raster, w: size >> 32, h: size & 0xffff_ffff }) }
+        }
+        .AddArea => { Mac.add_next(1); shoot(1) }
+        .AddPasted => {
+            Mac.add_next(1)
+            let ok = Mac.doc_paste() == 1
+            Mac.add_next(0)
+            if ok { added(mut s, false) } else { Mac.say("There is no picture on the clipboard") }
+        }
+        .Look => {
+            let c = Mac.pixel(s.hand.x, s.hand.y)
+            edit(mut s, .Pixel(if c < 0 { .None } else { .Some(c.to_u32()) }))
+            if s.hand.ruler is .Some(down) {
+                let out = [0.0f64, 0.0]
+                let _ = Mac.reach(s.hand.x, s.hand.y, flag(down), s.hand.tolerance, mut out)
+                edit(mut s, .Reached(out[0], out[1]))
+            }
+        }
+        .Flood { x, y } => {
+            let out = [0.0f64, 0.0, 0.0, 0.0]
+            if Mac.flood(x, y, mut out) == 1 { edit(mut s, .Found(area_of(out))) }
+        }
+        .Snap { area: a, edges, hint } => {
+            let out = [0.0f64, 0.0, 0.0, 0.0]
+            let found = Mac.snap(a.x, a.y, a.w, a.h, edges, mut out) == 1
+            let to = area_of(out)
+            if hint { edit(mut s, .Hint(if found { .Some(to) } else { .None })) } else if found { edit(mut s, .Found(to)) }
+        }
+        .Contrast(a) => {
+            let c = Mac.two_colors(a.x, a.y, a.w, a.h)
+            edit(mut s, .Colors(if c < 0 { .None } else { .Some(((c >> 32).to_u32(), (c & 0xffff_ffff).to_u32())) }))
+        }
+        .CopyColor(p) => {
+            let a = s.hand.selected ?? Area {}
+            let c = match p {
+                .Pointer => Mac.pixel(s.hand.x, s.hand.y)
+                .Darkest => Mac.darkest(s.hand.x, s.hand.y, 10.0)
+                .Average => Mac.average(a.x, a.y, a.w, a.h)
+            }
+            if c >= 0 {
+                let text = color_text(c.to_u32(), s.settings.color_format)
+                Mac.copy_text(text)
+                Mac.say("$text copied")
+            }
+        }
+        .Turn(clockwise) => rastered(mut s, Mac.turned(flag(clockwise)), .Some(clockwise))
+        .Resize { w, h: high } => rastered(mut s, Mac.resized(w, high), .None)
+        .OpenFile => if Mac.doc_choose() == 1 { opened(mut s, false) }
+        .Paste => if Mac.doc_paste() == 1 { opened(mut s, false) } else { Mac.say("There is no picture on the clipboard") }
+        .OnTop => Mac.on_top(flag(s.settings.on_top))
+        .Save => Mac.say(if Mac.save(s.settings.folder) == 1 { "Saved to ${mac_text(TEXT_SAVED)}" } else { "The picture couldn't be saved. Check the folder in Settings." })
+        .SaveAs => {
+            let done = Mac.save_as()
+            if done != 0 { Mac.say(if done == 1 { "Saved to ${mac_text(TEXT_SAVED)}" } else { "The picture couldn't be saved there" }) }
+        }
+        .Thumbnail => Mac.thumb(flag(s.settings.thumbnail_stays))
+        .Fit => Mac.fit_window(s.margin() * 2.0, BAR.to_f64() + s.margin() * 2.0)
+        .Front => Mac.front(EDITOR)
+        .FrontSettings => Mac.front(PREFS)
+        .ChooseFolder => Mac.choose_folder()
+        .Keys => bind(mut r, mut s)
+        .Apply => {
+            apply(s.settings)
+            s.sample = mac_text(TEXT_SAMPLE)
+            if !write_settings(h.config, s.settings) { Mac.say("The settings couldn't be saved") }
+        }
+    }
+}
+
+/// Reacts to something from the system. Returns whether the app should quit.
+fn heard(mut s: State, what: Event) -> bool needs { Mac } {
+    match what {
+        .Shoot(a) => take(mut s, a)
+        .ScrollUp => shoot(25)
+        .Read => {
+            let text = mac_text(TEXT_READ)
+            if text.is_empty() { Mac.say("No text or code found"); return false }
+            if s.settings.line_breaks { Mac.copy_text(text) } else { Mac.copy_text(text.replace("\n", " ")) }
+            let head = text.split("\n")[0].clone()
+            let said = "Copied: ${head[0..head.floor_char_boundary(60)]}${if head.len() > 60 || head.len() < text.len() { "…" } else { "" }}"
+            if s.settings.line_breaks && text.contains("\n") { Mac.say_unbreak(said) } else { Mac.say(said) }
+        }
+        .Unbreak => { Mac.copy_text(mac_text(TEXT_READ).replace("\n", " ")); Mac.say("Copied without line breaks") }
+        .Color => react(mut s, .Edit(.Dye(Mac.picked_color().to_u32())))
+        .Address => if order_of(mac_text(TEXT_ADDRESS)) is .Some(o) {
+            if s.settings.addresses { react(mut s, .Order(o)) } else { Mac.say("Addresses are switched off in Settings > General") }
+        } else { Mac.say("BloodStain doesn't know that address") }
+        .Back => react(mut s, .Turn(-1))
+        .Forth => react(mut s, .Turn(1))
+        .Show => react(mut s, .Show)
+        .Settings => react(mut s, .ShowSettings)
+        .Quit | .Restart => return true
+        .Captured => {
+            Mac.add_next(0)
+            if s.adding { s.adding = false; added(mut s, true) } else { opened(mut s, true) }
+        }
+        .Canceled => { s.then = []; stop_adding(mut s) }
+        .Failed => { stop_adding(mut s); Mac.say("The screen couldn't be captured") }
+        .NoArea => Mac.say("There is no area to repeat yet")
+        .Pinched => {
+            let p = [1.0f64, 0.0, 0.0]
+            Mac.pinch(mut p)
+            react(mut s, .Zoom { by: p[0], x: p[1], y: p[2] - BAR.to_f64() })
+        }
+        .Copy => react(mut s, .Copy)
+        .Save => react(mut s, .Save)
+        .SaveAs => react(mut s, .SaveAs)
+        .Opened => opened(mut s, false)
+        .KeyUp => react(mut s, .Edit(.Released(Mac.key_up())))
+        .Folder => { s.settings.folder = mac_text(TEXT_FOLDER); s.todo.push(.Apply) }
+    }
+    false
+}
+
+/// `kind` is one of `bs_shoot`.
+fn shoot(kind: u64) needs { Mac } {
+    if Mac.screen_access() == 1 { let _ = Mac.shoot(kind) } else { Mac.screen_ask() }
+}
+
+/// Does what a shortcut stands for.
+fn take(mut s: State, a: Act) needs { Mac } {
+    if !(a is .Clipboard) { shoot(a.index() + 1); return }
+    if Mac.doc_paste() == 1 { opened(mut s, false) } else { Mac.say("There is no picture on the clipboard") }
+}
+
+fn opened(mut s: State, fresh: bool) needs { Mac } {
+    let size = Mac.raster_size()
+    Mac.marks([])
+    Mac.marks_shown([])
+    react(mut s, .Opened { w: size >> 32, h: size & 0xffff_ffff, scale: Mac.doc_scale(), fresh, number: Mac.doc_number() })
+}
+
+fn area_of(r: [f64]) -> Area { Area { x: r[0], y: r[1], w: r[2], h: r[3] } }
+
+fn show_page(s: State) needs { Mac } {
+    let c = s.page.crop
+    let _ = Mac.page(s.page.raster, c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64())
+    show_marks(s)
+}
+
+/// Hands over what is drawn: everything for files, and for the view all but what floats there while it is changed.
+fn show_marks(s: State) needs { Mac } {
+    let all: Vec<f64> = []
+    let shown: Vec<f64> = []
+    for i in 0..s.page.marks.len() {
+        let m = s.page.marks[i].clone()
+        m.write(-1, mut all)
+        if !(s.hand.mark == Option<u64>.Some(i) && m.floats()) { m.write(-1, mut shown) }
+    }
+    Mac.marks(all)
+    Mac.marks_shown(shown)
+    let e = s.page.extent(s.doc_scale)
+    Mac.extent(e.x, e.y, e.w, e.h)
+    let b = s.page.backdrop
+    Mac.backdrop(b.kind, b.pad, b.radius, flag(b.shadow))
+}
+
+/// Puts the picture that was just added on the page.
+fn added(mut s: State, beside: bool) needs { Mac } {
+    let size = Mac.picture_size()
+    edit(mut s, .Added { number: Mac.pictures(), w: (size >> 32).to_f64(), h: (size & 0xffff_ffff).to_f64(), beside })
+    react(mut s, .Show)
+}
+
+fn stop_adding(mut s: State) needs { Mac } {
+    if !s.adding { return }
+    s.adding = false
+    Mac.add_next(0)
+    react(mut s, .Show)
+}
+
+fn rastered(mut s: State, raster: u64, turned: Option<bool>) needs { Mac } {
+    if raster == 0 { Mac.say("The picture couldn't be changed"); return }
+    let size = Mac.raster_size()
+    edit(mut s, .Rastered { raster, w: size >> 32, h: size & 0xffff_ffff, turned })
+}
+
+fn flag(on: bool) -> u64 { if on { 1 } else { 0 } }
+
+fn options(s: Settings, delay: u64) needs { Mac } {
+    Mac.shoot_options(
+        match s.pointer { .Auto => 0, .Always => 1, .Never => 2 },
+        match s.behind_window { .Shadow => 0, .Trimmed => 1, .Plain => 2, .Wallpaper => 3 },
+        flag(s.system_selector), flag(s.lens), delay,
+    )
+}
+
+/// Hands the settings to the parts that live in `native/`.
+fn apply(s: Settings) needs { Mac } {
+    options(s, s.delay)
+    Mac.scroll_options(s.scroll_limit, s.scroll_speed)
+    Mac.read_language(s.language)
+    Mac.name_files(s.file_name)
+    Mac.out_options(match s.format { .Auto => 0, .Png => 1, .Jpeg => 2 }, flag(s.half_size), match s.notes { .Own => 0, .System => 1, .None => 2 })
+    Mac.tray_show(flag(s.menu_bar))
+}
+
+/// Registers the shortcuts, which macOS keeps for the whole system.
+fn bind(mut r: ui.app.Runner<Win, Msg>, mut s: State) needs { ui.WindowHost, Mac } {
+    let refused: Vec<Act> = []
+    let all = s.settings.shortcuts.clone()
+    r.with_window(.Editor) { mut sh =>
+        for a in ACTS { let _ = sh.unregister_hotkey(hot_id(a)) }
+        for a in ACTS {
+            let hot = all[a.index()]
+            if hot.on() && !sh.register_hotkey(hot_id(a), hot.key, mods_of(hot.mods)) { refused.push(a) }
+        }
+    }
+    for a in ACTS { Mac.tray_key(a.index() + 1, if all[a.index()].on() { all[a.index()].label() } else { "" }) }
+    Mac.note(if refused.is_empty() { "" } else { "Another app uses the shortcut for: ${refused[0].label()}" })
+    s.refused = move refused
+}
+
+fn mods_of(bits: u32) -> ui.Mods {
+    ui.Mods { cmd: bits & MOD_CMD != 0, shift: bits & MOD_SHIFT != 0, opt: bits & MOD_OPT != 0, ctrl: bits & MOD_CTRL != 0 }
+}
+
+/// The settings in `path`. A file that can't be read is set aside, so that it isn't written over.
+fn read_settings(path: str) -> Settings needs { std.sys.Fs, std.sys.Stdio } {
+    if !(std.sys.Fs.exists(path) ?? true) { return Settings {} }
+    try { settings_of(std.sys.Fs.read_text(path)?)? } catch {
+        _ => {
+            std.sys.Stdio.eprintln("config.json couldn't be read. It is kept as config.json.broken.")
+            try { std.sys.Fs.write("$path.broken", std.sys.Fs.read(path)?)? } catch {
+                e => std.sys.Stdio.eprintln("It couldn't be kept: $e")
+            }
+            Settings {}
+        }
+    }
+}
+
+fn write_settings(path: str, s: Settings) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.write(path, std.bytes.of_str(s.text()?))?; true } catch { std.json.Bad { .. } => false, std.sys.IoError { .. } => false }
+}
+
+fn paint(mut r: ui.app.Runner<Win, Msg>, s: State) needs { ui.WindowHost, ui.MacUnsafeHost, Mac, std.sys.Stdio } {
+    let k = s.scale
+    let frame = Mac.view_paint((s.w * k).to_u64(), (s.h * k).to_u64(), s.camera.zoom, s.camera.x, s.camera.y, s.floating())
+    let ok = false
+    if frame != 0 && ui.ExternalSlot.new(VIEW) is .Some(slot) {
+        r.with_window(.Editor) { mut sh => ok = sh.bind_external(slot, .Surface, frame, true) }
+    }
+    if !ok { std.sys.Stdio.eprintln("The picture couldn't be shown.") }
+    r.invalidate_all()
+    r.wake_now()
+}
+
+/// A check without hands: takes the capture named in BLOODSTAIN_PROBE_ACT (`area` when empty), choosing with
+/// events of its own, saves what the editor shows, and quits. `settings` and `general` show those instead, `fresh` treats BLOODSTAIN_OPEN as
+/// a capture, and `lens` and `zoom` press L and Z and keep the overlay for 15 seconds.
+struct Probe {
+    path: str
+    act: str
+    waited: u64 = 0
+    turns: u64 = 0
+    driven: bool = false
+}
+
+fn Probe.step(mut p: Probe, mut r: ui.app.Runner<Win, Msg>, mut s: State) -> bool needs { ui.WindowHost, Mac, std.sys.Stdio } {
+    p.waited += 1
+    if p.waited == 5 && !s.open && !p.act.eq("fresh") {
+        react(mut s, match p.act {
+            "settings" => .ShowSettings
+            "general" => { s.tab = .General; .ShowSettings }
+            "full" => .Shoot(.Full)
+            "window" => .Shoot(.Window)
+            "active" => .Shoot(.Active)
+            "delayed" => .Shoot(.Delayed)
+            "scroll" => .Shoot(.Scroll)
+            "read" => .Shoot(.Read)
+            _ => .Shoot(.Area)
+        })
+        r.wake_now()
+    }
+    if !p.driven && Mac.area_delay() > 0.0 {
+        p.driven = true
+        std.sys.Stdio.eprintln("frozen after ${Mac.area_delay()} ms")
+        if p.act.eq("lens") { Mac.area_key(37); return false }
+        if p.act.eq("zoom") { Mac.area_key(6); return false }
+        if p.act.eq("window") { Mac.area_drive(700.0, 500.0, 0.0, 0.0) } else { Mac.area_drive(100.0, 80.0, 400.0, 300.0) }
+    }
+    if p.waited > 75 { std.sys.Stdio.eprintln("nothing came"); return true }
+    if !s.open && !s.prefs { return false }
+    // Binding a picture drops the last frame, so this waits for turns that only drew.
+    p.turns += 1
+    if p.turns == 1 && p.act.eq("repeat") { react(mut s, .Shoot(.Repeat)); r.wake_now() }
+    if p.turns < 10 { return false }
+    let saved = false
+    r.with_window(if s.prefs { .Settings } else { .Editor }) { mut sh => saved = sh.screenshot(p.path) }
+    std.sys.Stdio.eprintln("saved $saved, document ${s.page.crop.w}x${s.page.crop.h}, view ${s.w}x${s.h} at ${s.scale}x")
+    true
+}

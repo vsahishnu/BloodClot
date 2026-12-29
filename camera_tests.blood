@@ -1,0 +1,23 @@
+namespace stain
+
+test "a large document is fitted and centered" {
+    let c = Camera.fit(2000.0, 1000.0, 1000.0, 1000.0, 1.0)
+    assert c.zoom == 0.5
+    assert c.x == 0.0
+    assert c.y == -500.0
+}
+
+test "a small document is not enlarged" {
+    assert Camera.fit(100.0, 100.0, 1000.0, 1000.0, 1.0).zoom == 1.0
+}
+
+test "zooming keeps the pixel under the pointer" {
+    let a = Camera { zoom: 1.0, x: 10.0, y: 20.0 }
+    let b = a.zoomed(4.0, 200.0, 100.0)
+    assert a.x + 200.0 / a.zoom == b.x + 200.0 / b.zoom
+    assert a.y + 100.0 / a.zoom == b.y + 100.0 / b.zoom
+}
+
+test "zoom stays within its limits" {
+    assert Camera {}.zoomed(1000.0, 0.0, 0.0).zoom == ZOOM_MAX
+}

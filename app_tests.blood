@@ -1,0 +1,128 @@
+namespace stain
+
+fn wide() -> Msg { .Opened { w: 3840, h: 1192, scale: 2.0, fresh: true } }
+
+fn window(w: f32, h: f32) -> Msg { .Resized(ui.WindowInfo { w, h, scale: 2.0 }) }
+
+test "a new capture opens the editor, fitted" {
+    let s = State {}
+    react(mut s, .Pan { dx: 50.0, dy: 0.0 })
+    react(mut s, wide())
+    assert s.open && !s.moved
+    assert s.camera.zoom == 0.5
+    assert s.todo == [.Fit, .Front]
+}
+
+test "a small capture is shown as large as it was" {
+    let s = State {}
+    react(mut s, .Opened { w: 100, h: 100, scale: 1.0, fresh: true })
+    assert s.camera.zoom == 2.0
+}
+
+test "resizing refits only while the user hasn't moved" {
+    let s = State {}
+    react(mut s, wide())
+    react(mut s, window(480.0, 640.0))
+    assert s.camera.zoom == 0.25
+    react(mut s, .Zoom { by: 2.0, x: 0.0, y: 0.0 })
+    react(mut s, window(960.0, 640.0))
+    assert s.camera.zoom == 0.5
+}
+
+test "an unchanged window isn't painted again" {
+    let s = State {}
+    s.stale = false
+    react(mut s, window(START_W, START_H))
+    assert !s.stale
+}
+
+test "the thumbnail stands in for the editor, unless that is open" {
+    let s = State {}
+    s.settings.after = .Thumbnail
+    s.settings.auto_copy = true
+    react(mut s, wide())
+    assert !s.open && s.todo == [.Copy(.None), .Thumbnail]
+    react(mut s, .Show)
+    s.todo.clear()
+    react(mut s, wide())
+    assert s.open && s.todo == [.Copy(.None), .Fit, .Front]
+}
+
+test "escape copies and saves as chosen, closing doesn't" {
+    let s = State {}
+    react(mut s, wide())
+    s.todo.clear()
+    s.settings.escape = .Both
+    react(mut s, .Escape)
+    assert !s.open && s.todo == [.Copy(.None), .Save]
+    s.todo.clear()
+    s.open = true
+    react(mut s, .Close)
+    assert !s.open && s.todo.is_empty()
+}
+
+test "a recorded shortcut is taken from the capture that had it" {
+    let s = State {}
+    let hot = s.settings.shortcuts[0]
+    react(mut s, .Record(.Some(.Full)))
+    react(mut s, .Recorded(hot))
+    assert s.settings.shortcuts[1] == hot && !s.settings.shortcuts[0].on()
+    assert s.recording is .None
+    assert s.todo == [.Keys, .Apply]
+}
+
+test "nothing is copied or saved without a picture" {
+    let s = State {}
+    react(mut s, .Copy)
+    react(mut s, .Save)
+    react(mut s, .SaveAs)
+    react(mut s, .Escape)
+    assert s.todo.is_empty()
+}
+
+test "copying the whole picture closes the editor, copying a part doesn't" {
+    let s = State {}
+    react(mut s, wide())
+    react(mut s, .Edit(.SelectAll))
+    s.todo.clear()
+    react(mut s, .Copy)
+    assert s.open && s.todo == [.Copy(.Some(Area { w: 3840.0, h: 1192.0 }))]
+    react(mut s, .Escape)
+    s.todo.clear()
+    react(mut s, .Copy)
+    assert !s.open && s.todo == [.Copy(.None)]
+}
+
+test "the last pictures come back with their drawings" {
+    let s = State {}
+    for n in 1..9u64 {
+        react(mut s, .Opened { w: 100 * n, h: 100, scale: 1.0, fresh: true, number: n })
+        s.page.marks.push(Mark { kind: .Counter, value: n.to_f64() })
+    }
+    assert s.shelf.len() == 6 && s.shelf[0].number == 3
+    react(mut s, .Turn(-1))
+    assert s.page.crop.w == 700.0 && s.page.marks[0].value == 7.0
+    assert s.todo.contains(.Recall(7)) && s.todo.contains(.Forget(1))
+    react(mut s, .Turn(1))
+    react(mut s, .Turn(1))
+    assert s.page.crop.w == 800.0 && s.page.marks[0].value == 8.0
+}
+
+test "an address decides what happens to its capture, when addresses are allowed" {
+    let s = State {}
+    let o = Order { ask: .Shoot(.Full), then: [.Copy, .Save] }
+    react(mut s, .Order(o.clone()))
+    assert s.todo.is_empty()
+    s.settings.addresses = true
+    react(mut s, .Order(o.clone()))
+    react(mut s, wide())
+    assert !s.open && s.todo == [.Shoot(.Full), .Copy(.None), .Save]
+}
+
+test "blood around a picture leaves it room" {
+    let s = State {}
+    react(mut s, .Opened { w: 1920, h: 1192, scale: 2.0, fresh: true })
+    assert s.camera.zoom == 1.0
+    react(mut s, .Set(.FullBlood))
+    assert s.camera.zoom < 1.0 && s.camera.y < 0.0
+}

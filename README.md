@@ -1,0 +1,111 @@
+<img src="assets/AppIcon.png" width="128" alt="">
+
+# BloodStain
+
+A screenshot app for macOS, written in [Blood](https://github.com/anomalyco/blood). Capture an area, a window, the screen or a whole scrolling page, then crop it, measure it, draw on it or hide what nobody should see.
+
+It is a remake of [Shottr](https://shottr.cc), the screenshot app I used before, and the sibling of [BloodTrails](https://github.com/vsahishnu/BloodTrails), my clipboard manager. It shares no code with Shottr. If you want the polished original, get that one.
+
+![The editor, with hidden card numbers, a counter and a magnifier](docs/editor.png)
+
+- Captures an area of the frozen screen, a window, the full screen, after a delay, or the last area again
+- Scrolling captures, down or up
+- Reads text and QR codes from anywhere on the screen
+- Arrows, text, shapes, freehand, highlighter, spotlight, counters and a magnifier, also as if drawn by hand
+- Pixelates, blurs or erases, everything or only the text
+- Rulers, guides, a color picker and contrast checks
+- Backdrops, and more captures on the same picture
+- Two looks: calm, or full of blood
+
+![The same editor with full blood](docs/full.png)
+
+Nothing is sent anywhere. It needs macOS 15 or newer on Apple Silicon.
+
+## Build it
+
+You need Xcode Command Line Tools and Blood 0.0.23 ([install](https://github.com/anomalyco/blood#get-started)).
+
+```sh
+git clone https://github.com/vsahishnu/BloodStain.git
+cd BloodStain
+bash scripts/make-cert.sh              # once: a certificate of your own, see below
+bash scripts/package-mac.sh --install  # builds BloodStain.app and copies it to /Applications
+```
+
+macOS ties the app's permissions to its signature. `make-cert.sh` puts a self-signed certificate called "BloodStain" in your login keychain, so that they outlive a rebuild. Without it the app still works, but asks again after each build.
+
+BloodStain lives in the menu bar as a half-filled drop.
+
+## Permissions
+
+| Permission | Why | Without it |
+|---|---|---|
+| Screen Recording | To capture anything | Nothing works. If macOS doesn't list BloodStain, add it with **+** |
+| Accessibility | To scroll for you in a scrolling capture | You scroll yourself, and press Done |
+
+## Shortcuts
+
+These work everywhere, and can be changed in **Settings > Shortcuts**.
+
+| Key | Does |
+|---|---|
+| ⌃⇧X | Captures an area |
+| ⌃⇧F | Captures the full screen |
+| ⌃⇧W, ⌃⇧A | Captures a window you pick, or the active one |
+| ⌃⇧R | Captures the last area again |
+| ⌃⇧D | Captures the full screen after a delay |
+| ⌃⇧S | Scrolling capture |
+| ⌃⇧T | Reads the text or QR code in an area |
+| ⌃⇧V | Opens the picture on the clipboard |
+
+While you select an area, L shows a lens, Z held zooms in, ⌘ slows the pointer, arrows nudge it, ⇧ makes a square and Space picks a window.
+
+In the editor:
+
+| Key | Does |
+|---|---|
+| ⌘C | Copies and closes. With a selection, copies that and stays |
+| ⌘S, ⇧⌘S | Saves, or asks where |
+| Drag, ↵ | Selects, and crops |
+| A, B, ⌫ | Fits the selection to its content, blurs it, erases it |
+| V A T R O L D | Select, arrow, text, rectangle, oval, line, draw |
+| M H S C B K | Magnifier, highlighter, spotlight, counter, blur, backdrop |
+| 1, 2 | Measures across or down |
+| Tab, ⇧Tab | Copies the color under the pointer, or the darkest nearby |
+| ⌘0, ⌘1, ⌘2 | 100%, fits the window, fits the selection |
+| ⌘Z, ⇧⌘Z | Undoes and redoes |
+
+Rest the pointer on a button to see what it does.
+
+## Addresses
+
+Scripts, Raycast and Shortcuts can use BloodStain once you allow it in **Settings > General**:
+
+```sh
+open "bloodstain://grab/area"
+open "bloodstain://grab/fullscreen?then=copy,save"
+```
+
+`grab/` takes `area`, `fullscreen`, `window`, `repeat`, `delayed`, `delayed=10`, `scrolling`, `scrolling/reverse` and `append`. There are also `ocr`, `load/clipboard`, `load/file`, `show` and `settings`. `then` takes `copy`, `save`, `edit` and `thumbnail`.
+
+## Working on it
+
+```sh
+blood test && blood check && blood lint
+```
+
+| File | Holds |
+|---|---|
+| `main.blood` | The window loop, and everything that touches the system |
+| `app.blood`, `edit.blood`, `draw.blood` | State, and how it reacts: the app, the picture, drawing |
+| `page.blood`, `marks.blood`, `colors.blood`, `camera.blood` | The picture, what is drawn on it, colors, zoom |
+| `settings.blood`, `address.blood` | `~/.config/bloodstain/config.json` and `bloodstain://` |
+| `view/` | The editor and the settings |
+| `native/` | Capturing, painting, reading and stitching, in Objective-C |
+| `scripts/make-icon.py` | Draws the icon: `uv run scripts/make-icon.py` |
+
+Set `BLOODSTAIN_HOME` to run with a separate data folder.
+
+## License
+
+[MIT](LICENSE). The typeface is [OpenMono](https://github.com/anomalyco/openmono) by Anomaly, the OpenCode team, under the [SIL Open Font License](assets/fonts/OFL.txt).

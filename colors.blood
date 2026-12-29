@@ -1,0 +1,102 @@
+/// Colors as designers write them, and how well letters stand out from what is behind them.
+namespace stain
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum ColorFormat { Hex, PlainHex, Rgb, Css, Oklch, UiColor, Android }
+
+pub fn ColorFormat.next(f: ColorFormat) -> ColorFormat {
+    match f { .Hex => .PlainHex, .PlainHex => .Rgb, .Rgb => .Css, .Css => .Oklch, .Oklch => .UiColor, .UiColor => .Android, .Android => .Hex }
+}
+
+fn parts(rgb: u32) -> [f64; 3] {
+    [(rgb >> 16 & 255).to_f64() / 255.0, (rgb >> 8 & 255).to_f64() / 255.0, (rgb & 255).to_f64() / 255.0]
+}
+
+/// `rgb` is 0xRRGGBB.
+pub fn color_text(rgb: u32, f: ColorFormat) -> str {
+    let c = parts(rgb)
+    match f {
+        .Hex => "#${hex(rgb)}"
+        .PlainHex => hex(rgb)
+        .Rgb => "${rgb >> 16 & 255}, ${rgb >> 8 & 255}, ${rgb & 255}"
+        .Css => "rgb(${rgb >> 16 & 255} ${rgb >> 8 & 255} ${rgb & 255})"
+        .Oklch => {
+            let o = oklch(rgb)
+            "oklch(${fixed(o[0] * 100.0, 1)}% ${fixed(o[1], 3)} ${fixed(o[2], 1)})"
+        }
+        .UiColor => "UIColor(red: ${fixed(c[0], 2)}, green: ${fixed(c[1], 2)}, blue: ${fixed(c[2], 2)}, alpha: 1.00)"
+        .Android => "0xFF${hex(rgb)}"
+    }
+}
+
+fn hex(rgb: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..6u32 {
+        let d = (rgb >> (20 - i * 4) & 15).to_u64()
+        out.push(digits[d..d + 1])
+    }
+    out
+}
+
+/// A number that isn't negative, with `places` digits behind the point.
+pub fn fixed(x: f64, places: u64) -> str {
+    let scale: u64 = 1
+    for _ in 0..places { scale *= 10 }
+    let n = (x * scale.to_f64() + 0.5).to_u64()
+    if places == 0 { return "$n" }
+    let tail = "${n % scale}"
+    let zeros = ""
+    for _ in tail.len()..places { zeros.push("0") }
+    "${n / scale}.$zeros$tail"
+}
+
+fn linear(c: f64) -> f64 { if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) } }
+
+/// Lightness from 0 to 1, chroma, and hue in degrees.
+fn oklch(rgb: u32) -> [f64; 3] {
+    let c = parts(rgb)
+    let r = linear(c[0])
+    let g = linear(c[1])
+    let b = linear(c[2])
+    let l = std.f64.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = std.f64.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = std.f64.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    let light = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    let d = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    let chroma = std.f64.sqrt(a * a + d * d)
+    // Greys have no hue; what is left is rounding.
+    if chroma < 0.0005 { return [light, 0.0, 0.0] }
+    let hue = std.f64.atan2(d, a) * 180.0 / 3.141592653589793
+    [light, chroma, if hue < 0.0 { hue + 360.0 } else { hue }]
+}
+
+/// The contrast of WCAG 2.0, from 1 to 21.
+pub fn wcag(a: u32, b: u32) -> f64 {
+    let x = luminance(a)
+    let y = luminance(b)
+    (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+}
+
+fn luminance(rgb: u32) -> f64 {
+    let c = parts(rgb)
+    0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+}
+
+/// The lightness contrast of APCA 0.1.9, from about -108 for white on black to 106 for black on white.
+pub fn apca(letters: u32, back: u32) -> f64 {
+    let t = screen_light(letters)
+    let b = screen_light(back)
+    let diff = if b > t { b - t } else { t - b }
+    if diff < 0.0005 { return 0.0 }
+    let c = if b > t { (std.f64.pow(b, 0.56) - std.f64.pow(t, 0.57)) * 1.14 } else { (std.f64.pow(b, 0.65) - std.f64.pow(t, 0.62)) * 1.14 }
+    if c > -0.1 && c < 0.1 { return 0.0 }
+    (if c > 0.0 { c - 0.027 } else { c + 0.027 }) * 100.0
+}
+
+fn screen_light(rgb: u32) -> f64 {
+    let c = parts(rgb)
+    let y = 0.2126729 * std.f64.pow(c[0], 2.4) + 0.7151522 * std.f64.pow(c[1], 2.4) + 0.0721750 * std.f64.pow(c[2], 2.4)
+    if y < 0.022 { y + std.f64.pow(0.022 - y, 1.414) } else { y }
+}
