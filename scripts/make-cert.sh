@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Makes the self-signed certificate "BloodStain" in your login keychain, once. macOS ties the screen
+# Makes the self-signed certificate "BloodClot" in your login keychain, once. macOS ties the screen
 # recording permission to the signature, so with it the permission outlives a rebuild.
-# To undo: delete "BloodStain" in Keychain Access.
+# To undo: delete "BloodClot" in Keychain Access.
 set -euo pipefail
-name=BloodStain
+name=BloodClot
 if security find-identity -p codesigning | grep -q "\"$name\""; then
   echo "The certificate $name is already there."
   exit 0

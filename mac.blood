@@ -1,80 +1,91 @@
-/// The macOS side of BloodStain: `extern service Mac` binds `native/`.
-namespace stain
+/// The macOS side of BloodClot: `extern service Mac` binds `native/`.
+namespace clot
 
 pub extern service Mac {
-    fn init(dir: [u8]) -> i32 = "bs_init"
-    fn text_len(slot: u64) -> u64 = "bs_text_len"
-    fn text_copy(slot: u64, mut out: [u8]) -> u64 = "bs_text_copy"
-    fn open() -> i32 = "bs_open"
-    fn next() -> i32 = "bs_next"
-    fn note(text: [u8]) = "bs_note"
-    fn tray_show(on: u64) = "bs_tray_show"
-    fn tray_key(kind: u64, text: [u8]) = "bs_tray_key"
-    fn screen_access() -> i32 = "bs_screen_access"
-    fn screen_ask() = "bs_screen_ask"
-    fn shoot_options(pointer: u64, window: u64, system: u64, lens: u64, delay: u64) = "bs_shoot_options"
-    fn shoot(kind: u64) -> i32 = "bs_shoot"
-    fn shot_dressed() -> i32 = "bs_shot_dressed"
-    fn area_delay() -> f64 = "bs_area_delay"
-    fn area_drive(x: f64, y: f64, w: f64, h: f64) = "bs_area_drive"
-    fn area_key(code: u64) = "bs_area_key"
-    fn out_options(format: u64, half: u64, notes: u64) = "bs_out_options"
-    fn copy(x: u64, y: u64, w: u64, h: u64) -> i32 = "bs_copy"
-    fn save(dir: [u8]) -> i32 = "bs_save"
-    fn save_as() -> i32 = "bs_save_as"
-    fn choose_folder() = "bs_choose_folder"
-    fn say(text: [u8]) = "bs_say"
-    fn thumb(stay: u64) = "bs_thumb"
-    fn doc_open(path: [u8]) -> i32 = "bs_doc_open"
-    fn doc_choose() -> i32 = "bs_doc_choose"
-    fn doc_paste() -> i32 = "bs_doc_paste"
-    fn raster_size() -> u64 = "bs_raster_size"
-    fn page(raster: u64, x: u64, y: u64, w: u64, h: u64) -> i32 = "bs_page"
-    fn turned(clockwise: u64) -> u64 = "bs_turned"
-    fn resized(w: u64, h: u64) -> u64 = "bs_resized"
-    fn marks(marks: [f64]) = "bs_marks"
-    fn marks_shown(marks: [f64]) = "bs_marks_shown"
-    fn baked() -> u64 = "bs_baked"
-    fn extent(x: f64, y: f64, w: f64, h: f64) = "bs_extent"
-    fn backdrop(kind: u64, pad: f64, radius: f64, shadow: u64) = "bs_backdrop"
-    fn add_next(on: u64) = "bs_add_next"
-    fn pictures() -> u64 = "bs_pictures"
-    fn picture_size() -> u64 = "bs_picture_size"
-    fn text_size(text: [u8], size: f64, label: u64, mut out: [f64]) = "bs_text_size"
-    fn pixel(x: f64, y: f64) -> i64 = "bs_pixel"
-    fn average(x: f64, y: f64, w: f64, h: f64) -> i64 = "bs_average"
-    fn darkest(x: f64, y: f64, reach: f64) -> i64 = "bs_darkest"
-    fn flood(x: f64, y: f64, mut out: [f64]) -> i32 = "bs_flood"
-    fn snap(x: f64, y: f64, w: f64, h: f64, edges: u64, mut out: [f64]) -> i32 = "bs_snap"
-    fn reach(x: f64, y: f64, down: u64, tolerance: f64, mut out: [f64]) -> i32 = "bs_reach"
-    fn two_colors(x: f64, y: f64, w: f64, h: f64) -> i64 = "bs_two_colors"
-    fn copy_text(text: [u8]) = "bs_copy_text"
-    fn scroll_options(limit: u64, speed: u64) = "bs_scroll_options"
-    fn say_unbreak(text: [u8]) = "bs_say_unbreak"
-    fn name_files(template: [u8]) = "bs_name_files"
-    fn print() = "bs_print"
-    fn pick_color(rgb: u64) = "bs_pick_color"
-    fn picked_color() -> u64 = "bs_picked_color"
-    fn tip(text: [u8]) = "bs_tip"
-    fn read_page(x: u64, y: u64, w: u64, h: u64) = "bs_read_page"
-    fn read_language(code: [u8]) = "bs_read_language"
-    fn read_warm() = "bs_read_warm"
-    fn languages() = "bs_languages"
-    fn login_get() -> i32 = "bs_login_get"
-    fn login_set(on: u64) -> i32 = "bs_login_set"
-    fn doc_number() -> u64 = "bs_doc_number"
-    fn doc_recall(number: u64) -> i32 = "bs_doc_recall"
-    fn doc_forget(number: u64) = "bs_doc_forget"
-    fn look(full: u64) = "bs_look"
-    fn key_up() -> u64 = "bs_key_up"
-    fn on_top(on: u64) = "bs_on_top"
-    fn doc_scale() -> f64 = "bs_doc_scale"
-    fn pinch(mut out: [f64]) = "bs_pinch"
-    fn front(title: [u8]) = "bs_front"
-    fn fit_window(extra_w: f64, extra_h: f64) = "bs_fit_window"
-    fn drag_zone(x: f64, y: f64, w: f64, h: f64) = "bs_drag_zone"
-    fn float() = "bs_float"
-    fn view_paint(w: u64, h: u64, zoom: f64, x: f64, y: f64, over: [f64]) -> u64 = "bs_view_paint"
+    fn init(dir: [u8]) -> i32 = "bc_init"
+    fn text_len(slot: u64) -> u64 = "bc_text_len"
+    fn text_copy(slot: u64, mut out: [u8]) -> u64 = "bc_text_copy"
+    fn open() -> i32 = "bc_open"
+    fn next() -> i32 = "bc_next"
+    fn note(text: [u8]) = "bc_note"
+    fn tray_show(on: u64) = "bc_tray_show"
+    fn tray_key(kind: u64, text: [u8]) = "bc_tray_key"
+    fn screen_access() -> i32 = "bc_screen_access"
+    fn screen_ask() = "bc_screen_ask"
+    fn shoot_options(pointer: u64, window: u64, system: u64, lens: u64, delay: u64) = "bc_shoot_options"
+    fn shoot(kind: u64) -> i32 = "bc_shoot"
+    fn shot_dressed() -> i32 = "bc_shot_dressed"
+    fn area_delay() -> f64 = "bc_area_delay"
+    fn area_drive(x: f64, y: f64, w: f64, h: f64) = "bc_area_drive"
+    fn area_key(code: u64) = "bc_area_key"
+    fn out_options(format: u64, half: u64, notes: u64) = "bc_out_options"
+    fn copy(x: u64, y: u64, w: u64, h: u64) -> i32 = "bc_copy"
+    fn save(dir: [u8]) -> i32 = "bc_save"
+    fn save_as() -> i32 = "bc_save_as"
+    fn choose_folder() = "bc_choose_folder"
+    fn say(text: [u8]) = "bc_say"
+    fn thumb(stay: u64) = "bc_thumb"
+    fn doc_open(path: [u8]) -> i32 = "bc_doc_open"
+    fn doc_choose() -> i32 = "bc_doc_choose"
+    fn doc_paste() -> i32 = "bc_doc_paste"
+    fn raster_size() -> u64 = "bc_raster_size"
+    fn page(raster: u64, x: u64, y: u64, w: u64, h: u64) -> i32 = "bc_page"
+    fn turned(clockwise: u64) -> u64 = "bc_turned"
+    fn resized(w: u64, h: u64) -> u64 = "bc_resized"
+    fn marks(marks: [f64]) = "bc_marks"
+    fn marks_shown(marks: [f64]) = "bc_marks_shown"
+    fn baked() -> u64 = "bc_baked"
+    fn extent(x: f64, y: f64, w: f64, h: f64) = "bc_extent"
+    fn backdrop(kind: u64, pad: f64, radius: f64, shadow: u64) = "bc_backdrop"
+    fn add_next(on: u64) = "bc_add_next"
+    fn pictures() -> u64 = "bc_pictures"
+    fn picture_size() -> u64 = "bc_picture_size"
+    fn text_size(text: [u8], size: f64, label: u64, mut out: [f64]) = "bc_text_size"
+    fn pixel(x: f64, y: f64) -> i64 = "bc_pixel"
+    fn average(x: f64, y: f64, w: f64, h: f64) -> i64 = "bc_average"
+    fn darkest(x: f64, y: f64, reach: f64) -> i64 = "bc_darkest"
+    fn flood(x: f64, y: f64, mut out: [f64]) -> i32 = "bc_flood"
+    fn snap(x: f64, y: f64, w: f64, h: f64, edges: u64, mut out: [f64]) -> i32 = "bc_snap"
+    fn reach(x: f64, y: f64, down: u64, tolerance: f64, mut out: [f64]) -> i32 = "bc_reach"
+    fn two_colors(x: f64, y: f64, w: f64, h: f64) -> i64 = "bc_two_colors"
+    fn copy_text(text: [u8]) = "bc_copy_text"
+    fn scroll_options(limit: u64, speed: u64) = "bc_scroll_options"
+    fn say_unbreak(text: [u8]) = "bc_say_unbreak"
+    fn name_files(template: [u8]) = "bc_name_files"
+    fn print() = "bc_print"
+    fn pick_color(rgb: u64) = "bc_pick_color"
+    fn picked_color() -> u64 = "bc_picked_color"
+    fn tip(text: [u8]) = "bc_tip"
+    fn read_page(x: u64, y: u64, w: u64, h: u64) = "bc_read_page"
+    fn read_language(code: [u8]) = "bc_read_language"
+    fn read_warm() = "bc_read_warm"
+    fn languages() = "bc_languages"
+    fn login_get() -> i32 = "bc_login_get"
+    fn login_set(on: u64) -> i32 = "bc_login_set"
+    fn doc_number() -> u64 = "bc_doc_number"
+    fn doc_recall(number: u64) -> i32 = "bc_doc_recall"
+    fn doc_forget(number: u64) = "bc_doc_forget"
+    fn look(full: u64) = "bc_look"
+    fn locate() = "bc_locate"
+    fn serve() -> i32 = "bc_serve"
+    fn answer(status: u64, text: [u8]) = "bc_answer"
+    fn call(home: [u8], words: [u8], start: u64) -> i32 = "bc_call"
+    fn command_link(on: u64) -> i32 = "bc_command_link"
+    fn shoot_rect(x: f64, y: f64, w: f64, h: f64, read: u64) -> i32 = "bc_shoot_rect"
+    fn shoot_window(id: u64) -> i32 = "bc_shoot_window"
+    fn windows(json: u64) = "bc_windows"
+    fn window_of(app: [u8]) -> u64 = "bc_window_of"
+    fn save_to(path: [u8]) -> i32 = "bc_save_to"
+    fn read_file(path: [u8]) -> i32 = "bc_read_file"
+    fn key_up() -> u64 = "bc_key_up"
+    fn on_top(on: u64) = "bc_on_top"
+    fn doc_scale() -> f64 = "bc_doc_scale"
+    fn pinch(mut out: [f64]) = "bc_pinch"
+    fn front(title: [u8]) = "bc_front"
+    fn fit_window(extra_w: f64, extra_h: f64) = "bc_fit_window"
+    fn drag_zone(x: f64, y: f64, w: f64, h: f64) = "bc_drag_zone"
+    fn float() = "bc_float"
+    fn view_paint(w: u64, h: u64, zoom: f64, x: f64, y: f64, over: [f64]) -> u64 = "bc_view_paint"
 }
 
 pub const TEXT_DIR: u64 = 0
@@ -85,6 +96,11 @@ pub const TEXT_READ: u64 = 4
 pub const TEXT_LANGUAGES: u64 = 5
 pub const TEXT_SAMPLE: u64 = 6
 pub const TEXT_ADDRESS: u64 = 7
+pub const TEXT_COMMAND: u64 = 8
+pub const TEXT_REPLY: u64 = 9
+pub const TEXT_VERSION: u64 = 10
+pub const TEXT_SKILL: u64 = 11
+pub const TEXT_WINDOWS: u64 = 12
 
 pub fn mac_text(slot: u64) -> str needs { Mac } {
     let n = Mac.text_len(slot)
@@ -95,7 +111,7 @@ pub fn mac_text(slot: u64) -> str needs { Mac } {
 
 /// What the menu bar icon, the overlay, the panels or the trackpad reported.
 @derive(Copy, Eq, Show)
-pub enum Event { Shoot(Act), Show, Settings, Quit, Captured, Canceled, Failed, NoArea, Pinched, Copy, Save, SaveAs, Folder, Restart, Opened, KeyUp, ScrollUp, Read, Unbreak, Color, Address, Back, Forth }
+pub enum Event { Shoot(Act), Show, Settings, Quit, Captured, Canceled, Failed, NoArea, Pinched, Copy, Save, SaveAs, Folder, Restart, Opened, KeyUp, ScrollUp, Read, Unbreak, Color, Address, Back, Forth, Reading, Command }
 
 pub fn next_event() -> Option<Event> needs { Mac } {
     let n = Mac.next()
@@ -123,6 +139,8 @@ pub fn next_event() -> Option<Event> needs { Mac } {
         29 => .Some(.Address)
         30 => .Some(.Back)
         31 => .Some(.Forth)
+        32 => .Some(.Reading)
+        33 => .Some(.Command)
         _ => .None
     }
 }

@@ -1,8 +1,8 @@
-/// Runs BloodStain: the window loop, and the effects `react` asks for.
-namespace stain
+/// Runs BloodClot: the window loop, and the effects `react` asks for.
+namespace clot
 
-const EDITOR: str = "BloodStain"
-const PREFS: str = "BloodStain Settings"
+const EDITOR: str = "BloodClot"
+const PREFS: str = "BloodClot Settings"
 const FONTS: [(u8, str); 4] = [
     (F_TEXT, "OpenMono-SemiCondensed"), (F_MEDIUM, "OpenMono-SemiCondensedMedium"),
     (F_TITLE, "OpenMono-Medium"), (F_HEAD, "OpenMonoKinky-SemiCondensedSemiBold"),
@@ -20,9 +20,11 @@ struct Host {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, Mac } {
-        let state = Mac.init(std.sys.Env.var("BLOODSTAIN_HOME") ?? "")
+        if called() is .Some(words) { return terminal(words) }
+        Mac.locate()
+        let state = Mac.init(std.sys.Env.var("BLOODCLOT_HOME") ?? "")
         if state != 0 {
-            std.sys.Stdio.eprintln(if state == 1 { "BloodStain is already running." } else { "BloodStain can't use its data folder." })
+            std.sys.Stdio.eprintln(if state == 1 { "BloodClot is already running." } else { "BloodClot can't use its data folder." })
             return if state == 1 { 0 } else { 1 }
         }
         run()
@@ -49,8 +51,8 @@ fn run() needs { ui.WindowHost, ui.MacUnsafeHost, Mac, std.sys.Env, std.sys.Stdi
     let s = State {}
     let h = Host { config: "${mac_text(TEXT_DIR)}/config.json" }
     s.settings = read_settings(h.config)
-    let picture = std.sys.Env.var("BLOODSTAIN_OPEN") ?? ""
-    let probe = Probe { path: std.sys.Env.var("BLOODSTAIN_PROBE") ?? "", act: std.sys.Env.var("BLOODSTAIN_PROBE_ACT") ?? "" }
+    let picture = std.sys.Env.var("BLOODCLOT_OPEN") ?? ""
+    let probe = Probe { path: std.sys.Env.var("BLOODCLOT_PROBE") ?? "", act: std.sys.Env.var("BLOODCLOT_PROBE_ACT") ?? "" }
     let probing = !probe.path.is_empty()
     if Mac.doc_open(picture) == 1 { opened(mut s, probe.act.eq("fresh")) }
     let ready = false
@@ -68,6 +70,7 @@ fn run() needs { ui.WindowHost, ui.MacUnsafeHost, Mac, std.sys.Env, std.sys.Stdi
         if !ready && r.is_open(.Editor) {
             ready = true
             h.events = Mac.open()
+            if Mac.serve() == 0 { std.sys.Stdio.eprintln("The bloodclot command can't reach this app.") }
             Mac.float()
             Mac.drag_zone(HANDLE_X.to_f64(), 7.0, HANDLE_W.to_f64(), BAR.to_f64() - 14.0)
             r.with_window(.Editor) { mut sh => let _ = sh.set_dock_icon_visible(false) }
@@ -108,10 +111,10 @@ fn run() needs { ui.WindowHost, ui.MacUnsafeHost, Mac, std.sys.Env, std.sys.Stdi
 fn perform(mut r: ui.app.Runner<Win, Msg>, mut s: State, h: Host, e: Effect) needs { ui.WindowHost, Mac, std.sys.Fs } {
     match e {
         .Shoot(a) => take(mut s, a)
-        .ScrollUp => shoot(25)
+        .ScrollUp => shoot(mut s, 25)
         .Delayed(n) => {
             options(s.settings, n)
-            shoot(6)
+            shoot(mut s, 6)
             options(s.settings, s.settings.delay)
         }
         .Tip => Mac.tip(s.tip)
@@ -119,9 +122,16 @@ fn perform(mut r: ui.app.Runner<Win, Msg>, mut s: State, h: Host, e: Effect) nee
         .PickColor(c) => Mac.pick_color(c.to_u64())
         .Print => Mac.print()
         .Login(on) => {
-            if Mac.login_set(flag(on)) == 0 { Mac.say("That couldn't be changed. Open BloodStain from Applications and try again.") }
+            if Mac.login_set(flag(on)) == 0 { Mac.say("That couldn't be changed. Open BloodClot from Applications and try again.") }
             s.login = Mac.login_get() == 1
         }
+        .Link(on) => {
+            if Mac.command_link(flag(on)) == 1 {
+                s.settings.command = on
+                s.todo.push(.Apply)
+            } else { Mac.say("~/.local/bin/bloodclot couldn't be changed") }
+        }
+        .Done => finish(mut s)
         .Dress => Mac.look(flag(s.settings.full_blood))
         .Recall(n) => { let _ = Mac.doc_recall(n) }
         .Forget(n) => Mac.doc_forget(n)
@@ -143,7 +153,7 @@ fn perform(mut r: ui.app.Runner<Win, Msg>, mut s: State, h: Host, e: Effect) nee
             let size = Mac.raster_size()
             if raster != 0 { edit(mut s, .Baked { raster, w: size >> 32, h: size & 0xffff_ffff }) }
         }
-        .AddArea => { Mac.add_next(1); shoot(1) }
+        .AddArea => { Mac.add_next(1); shoot(mut s, 1) }
         .AddPasted => {
             Mac.add_next(1)
             let ok = Mac.doc_paste() == 1
@@ -191,7 +201,7 @@ fn perform(mut r: ui.app.Runner<Win, Msg>, mut s: State, h: Host, e: Effect) nee
         .OpenFile => if Mac.doc_choose() == 1 { opened(mut s, false) }
         .Paste => if Mac.doc_paste() == 1 { opened(mut s, false) } else { Mac.say("There is no picture on the clipboard") }
         .OnTop => Mac.on_top(flag(s.settings.on_top))
-        .Save => Mac.say(if Mac.save(s.settings.folder) == 1 { "Saved to ${mac_text(TEXT_SAVED)}" } else { "The picture couldn't be saved. Check the folder in Settings." })
+        .Save => Mac.say(if save(mut s) { "Saved to ${mac_text(TEXT_SAVED)}" } else { "The picture couldn't be saved. Check the folder in Settings." })
         .SaveAs => {
             let done = Mac.save_as()
             if done != 0 { Mac.say(if done == 1 { "Saved to ${mac_text(TEXT_SAVED)}" } else { "The picture couldn't be saved there" }) }
@@ -218,9 +228,15 @@ fn perform(mut r: ui.app.Runner<Win, Msg>, mut s: State, h: Host, e: Effect) nee
 fn heard(mut s: State, what: Event) -> bool needs { Mac } {
     match what {
         .Shoot(a) => take(mut s, a)
-        .ScrollUp => shoot(25)
+        .ScrollUp => shoot(mut s, 25)
+        .Reading => {}
+        .Command => return obey(mut s, mac_text(TEXT_COMMAND))
         .Read => {
             let text = mac_text(TEXT_READ)
+            if s.job is .Some(j) && j.reads {
+                if text.is_empty() { fail_job(mut s, "No text or code found") } else { answer(mut s, true, text) }
+                return false
+            }
             if text.is_empty() { Mac.say("No text or code found"); return false }
             if s.settings.line_breaks { Mac.copy_text(text) } else { Mac.copy_text(text.replace("\n", " ")) }
             let head = text.split("\n")[0].clone()
@@ -231,7 +247,7 @@ fn heard(mut s: State, what: Event) -> bool needs { Mac } {
         .Color => react(mut s, .Edit(.Dye(Mac.picked_color().to_u32())))
         .Address => if order_of(mac_text(TEXT_ADDRESS)) is .Some(o) {
             if s.settings.addresses { react(mut s, .Order(o)) } else { Mac.say("Addresses are switched off in Settings > General") }
-        } else { Mac.say("BloodStain doesn't know that address") }
+        } else { Mac.say("BloodClot doesn't know that address") }
         .Back => react(mut s, .Turn(-1))
         .Forth => react(mut s, .Turn(1))
         .Show => react(mut s, .Show)
@@ -240,10 +256,11 @@ fn heard(mut s: State, what: Event) -> bool needs { Mac } {
         .Captured => {
             Mac.add_next(0)
             if s.adding { s.adding = false; added(mut s, true) } else { opened(mut s, true) }
+            if s.job is .Some(_) { s.todo.push(.Done) }
         }
-        .Canceled => { s.then = []; stop_adding(mut s) }
-        .Failed => { stop_adding(mut s); Mac.say("The screen couldn't be captured") }
-        .NoArea => Mac.say("There is no area to repeat yet")
+        .Canceled => { s.then = []; stop_adding(mut s); fail_job(mut s, "Canceled") }
+        .Failed => { s.then = []; stop_adding(mut s); fail_job(mut s, "The screen or window couldn't be captured"); Mac.say("The screen couldn't be captured") }
+        .NoArea => { s.then = []; fail_job(mut s, "There is no area to repeat yet"); Mac.say("There is no area to repeat yet") }
         .Pinched => {
             let p = [1.0f64, 0.0, 0.0]
             Mac.pinch(mut p)
@@ -259,14 +276,14 @@ fn heard(mut s: State, what: Event) -> bool needs { Mac } {
     false
 }
 
-/// `kind` is one of `bs_shoot`.
-fn shoot(kind: u64) needs { Mac } {
-    if Mac.screen_access() == 1 { let _ = Mac.shoot(kind) } else { Mac.screen_ask() }
+/// `kind` is one of `bc_shoot`.
+fn shoot(mut s: State, kind: u64) needs { Mac } {
+    if may_capture(mut s) && Mac.shoot(kind) == 0 { fail_job(mut s, BUSY) }
 }
 
 /// Does what a shortcut stands for.
 fn take(mut s: State, a: Act) needs { Mac } {
-    if !(a is .Clipboard) { shoot(a.index() + 1); return }
+    if !(a is .Clipboard) { shoot(mut s, a.index() + 1); return }
     if Mac.doc_paste() == 1 { opened(mut s, false) } else { Mac.say("There is no picture on the clipboard") }
 }
 
@@ -306,14 +323,16 @@ fn show_marks(s: State) needs { Mac } {
 fn added(mut s: State, beside: bool) needs { Mac } {
     let size = Mac.picture_size()
     edit(mut s, .Added { number: Mac.pictures(), w: (size >> 32).to_f64(), h: (size & 0xffff_ffff).to_f64(), beside })
-    react(mut s, .Show)
+    if s.hidden || !beside { react(mut s, .Show) }
+    s.hidden = false
 }
 
 fn stop_adding(mut s: State) needs { Mac } {
     if !s.adding { return }
     s.adding = false
     Mac.add_next(0)
-    react(mut s, .Show)
+    if s.hidden { react(mut s, .Show) }
+    s.hidden = false
 }
 
 fn rastered(mut s: State, raster: u64, turned: Option<bool>) needs { Mac } {
@@ -392,9 +411,9 @@ fn paint(mut r: ui.app.Runner<Win, Msg>, s: State) needs { ui.WindowHost, ui.Mac
     r.wake_now()
 }
 
-/// A check without hands: takes the capture named in BLOODSTAIN_PROBE_ACT (`area` when empty), choosing with
-/// events of its own, saves what the editor shows, and quits. `settings` and `general` show those instead, `fresh` treats BLOODSTAIN_OPEN as
-/// a capture, and `lens` and `zoom` press L and Z and keep the overlay for 15 seconds.
+/// A check without hands: takes the capture named in BLOODCLOT_PROBE_ACT (`area` when empty), choosing with
+/// events of its own, saves what the editor shows, and quits. `settings` and `general` show those instead, `switch` flips the one for the command, `cancel` presses
+/// Escape, `fresh` treats BLOODCLOT_OPEN as a capture, and `lens` and `zoom` press L and Z and keep the overlay for 15 seconds.
 struct Probe {
     path: str
     act: str
@@ -409,6 +428,7 @@ fn Probe.step(mut p: Probe, mut r: ui.app.Runner<Win, Msg>, mut s: State) -> boo
         react(mut s, match p.act {
             "settings" => .ShowSettings
             "general" => { s.tab = .General; .ShowSettings }
+            "switch" => { react(mut s, .Set(.Command)); s.tab = .General; .ShowSettings }
             "full" => .Shoot(.Full)
             "window" => .Shoot(.Window)
             "active" => .Shoot(.Active)
@@ -423,6 +443,7 @@ fn Probe.step(mut p: Probe, mut r: ui.app.Runner<Win, Msg>, mut s: State) -> boo
         p.driven = true
         std.sys.Stdio.eprintln("frozen after ${Mac.area_delay()} ms")
         if p.act.eq("lens") { Mac.area_key(37); return false }
+        if p.act.eq("cancel") { Mac.area_key(53); return false }
         if p.act.eq("zoom") { Mac.area_key(6); return false }
         if p.act.eq("window") { Mac.area_drive(700.0, 500.0, 0.0, 0.0) } else { Mac.area_drive(100.0, 80.0, 400.0, 300.0) }
     }

@@ -1,5 +1,5 @@
 /// The editor: a bar with tools and readings, and the picture below it.
-namespace stain
+namespace clot
 
 /// The texture slot the picture is shown through. The host refuses slot 0.
 pub const VIEW: u32 = 1
@@ -415,7 +415,7 @@ fn draw_look(s: State, k: Kind, mut v: ui.View<Msg>) {
     }
 }
 
-/// The first color of each gradient `bs_backdrop` knows.
+/// The first color of each gradient `bc_backdrop` knows.
 const BACKDROPS: [u32; 7] = [0xff512f, 0xb01530, 0x4776e6, 0x11998e, 0xf7971e, 0x232526, 0xffffff]
 
 fn draw_backdrops(s: State, mut v: ui.View<Msg>) {

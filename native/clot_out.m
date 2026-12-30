@@ -1,14 +1,14 @@
 // What happens to a finished picture: clipboard, files, the thumbnail, and telling the user.
-#import "stain_out.h"
-#import "stain_area.h"
-#import "stain_mac.h"
+#import "clot_out.h"
+#import "clot_area.h"
+#import "clot_mac.h"
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 
 static uint64_t g_format, g_half, g_notes;
 
-void bs_out_options(uint64_t format, uint64_t half, uint64_t notes) {
+void bc_out_options(uint64_t format, uint64_t half, uint64_t notes) {
     g_format = format;
     g_half = half;
     g_notes = notes;
@@ -64,9 +64,9 @@ static BOOL has_alpha(CGImageRef img) {
 
 // The document as it leaves the app. `*type` is what was asked for, or nil to follow the settings.
 static NSData *finished(UTType *__strong *type, CGRect part) {
-    CGImageRef doc = bs_doc_final(part);
+    CGImageRef doc = bc_doc_final(part);
     if (!doc) return nil;
-    CGFloat scale = bs_doc_scale();
+    CGFloat scale = bc_doc_scale();
     CGImageRef img = NULL;
     if (g_half && scale > 1) {
         img = redrawn(doc, (size_t)MAX(1, round((CGFloat)CGImageGetWidth(doc) / scale)), (size_t)MAX(1, round((CGFloat)CGImageGetHeight(doc) / scale)), !has_alpha(doc));
@@ -86,8 +86,8 @@ static NSData *finished(UTType *__strong *type, CGRect part) {
 static NSData *finished_as_set(UTType *__strong *type) {
     NSData *png = finished(type, CGRectNull);
     if (g_format != 0 || !png) return png;
-    CGImageRef doc = bs_doc();
-    double pixels = (double)CGImageGetWidth(doc) * (double)CGImageGetHeight(doc) / (g_half ? bs_doc_scale() * bs_doc_scale() : 1);
+    CGImageRef doc = bc_doc();
+    double pixels = (double)CGImageGetWidth(doc) * (double)CGImageGetHeight(doc) / (g_half ? bc_doc_scale() * bc_doc_scale() : 1);
     if ((double)png.length / pixels < 1.0 || pixels < 40000) return png;
     UTType *jpeg = UTTypeJPEG;
     NSData *small = finished(&jpeg, CGRectNull);
@@ -116,20 +116,20 @@ static NSString *named(NSString *template, NSString *app) {
     while ([out hasPrefix:@"."]) out = [out substringFromIndex:1];
     out = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     if (out.length > 180) out = [out substringToIndex:180];
-    return out.length ? out : @"BloodStain";
+    return out.length ? out : @"BloodClot";
 }
 
-void bs_name_files(const uint8_t *template, size_t len) {
+void bc_name_files(const uint8_t *template, size_t len) {
     @autoreleasepool {
         g_template = text_of(template, len);
-        bs_text_set(BS_TEXT_SAMPLE, named(g_template, @"Safari"));
+        bc_text_set(BC_TEXT_SAMPLE, named(g_template, @"Safari"));
     }
 }
 
-static NSString *file_name(void) { return named(g_template ?: @"BloodStain {date} at {time}", bs_shot_app()); }
+static NSString *file_name(void) { return named(g_template ?: @"BloodClot {date} at {time}", bc_shot_app()); }
 
 static NSString *usual_folder(void) {
-    return [NSSearchPathForDirectoriesInDomains(NSPicturesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"BloodStain"];
+    return [NSSearchPathForDirectoriesInDomains(NSPicturesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"BloodClot"];
 }
 
 static NSString *write_into(NSString *dir) {
@@ -146,32 +146,41 @@ static NSString *write_into(NSString *dir) {
     return nil;
 }
 
-int32_t bs_copy(uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
+int32_t bc_copy(uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
     @autoreleasepool {
         UTType *type = UTTypePNG;
         NSData *png = finished(&type, w && h ? CGRectMake((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h) : CGRectNull);
         if (!png) return 0;
         [NSPasteboard.generalPasteboard clearContents];
         BOOL ok = [NSPasteboard.generalPasteboard setData:png forType:NSPasteboardTypePNG];
-        if (ok) bs_tray_blink();
+        if (ok) bc_tray_blink();
         return ok ? 1 : 0;
     }
 }
 
-int32_t bs_save(const uint8_t *dir, size_t len) {
+int32_t bc_save(const uint8_t *dir, size_t len) {
     @autoreleasepool {
         NSString *to = text_of(dir, len);
         NSString *path = write_into(to.length ? to.stringByExpandingTildeInPath : usual_folder());
         if (!path) return 0;
-        bs_text_set(BS_TEXT_SAVED, path.stringByAbbreviatingWithTildeInPath);
-        bs_tray_blink();
+        bc_text_set(BC_TEXT_SAVED, path.stringByAbbreviatingWithTildeInPath);
+        bc_tray_blink();
         return 1;
     }
 }
 
-int32_t bs_save_as(void) {
+int32_t bc_save_to(const uint8_t *path, size_t len) {
     @autoreleasepool {
-        if (!bs_doc()) return -1;
+        NSString *to = text_of(path, len);
+        UTType *as = [UTType typeWithFilenameExtension:to.pathExtension], *type = [as conformsToType:UTTypeJPEG] ? UTTypeJPEG : UTTypePNG;
+        NSData *data = to.length ? finished(&type, CGRectNull) : nil;
+        return [data writeToFile:to options:NSDataWritingAtomic error:nil] ? 1 : 0;
+    }
+}
+
+int32_t bc_save_as(void) {
+    @autoreleasepool {
+        if (!bc_doc()) return -1;
         NSSavePanel *p = [NSSavePanel savePanel];
         UTType *type = nil;
         (void)finished_as_set(&type);
@@ -185,13 +194,13 @@ int32_t bs_save_as(void) {
         type = [as conformsToType:UTTypeJPEG] ? UTTypeJPEG : UTTypePNG;
         NSData *data = finished(&type, CGRectNull);
         if (![data writeToURL:p.URL options:NSDataWritingAtomic error:nil]) return -1;
-        bs_text_set(BS_TEXT_SAVED, p.URL.path.stringByAbbreviatingWithTildeInPath);
-        bs_tray_blink();
+        bc_text_set(BC_TEXT_SAVED, p.URL.path.stringByAbbreviatingWithTildeInPath);
+        bc_tray_blink();
         return 1;
     }
 }
 
-void bs_choose_folder(void) {
+void bc_choose_folder(void) {
     @autoreleasepool {
         NSOpenPanel *p = [NSOpenPanel openPanel];
         p.canChooseDirectories = YES;
@@ -200,16 +209,16 @@ void bs_choose_folder(void) {
         p.prompt = @"Choose";
         [NSApp activateIgnoringOtherApps:YES];
         if ([p runModal] != NSModalResponseOK || !p.URL) return;
-        bs_text_set(BS_TEXT_FOLDER, p.URL.path);
-        bs_push(BS_FOLDER);
+        bc_text_set(BC_TEXT_FOLDER, p.URL.path);
+        bc_push(BC_FOLDER);
     }
 }
 
 #pragma mark - Dragging out
 
-@interface StainDrag : NSObject <NSDraggingSource>
+@interface ClotDrag : NSObject <NSDraggingSource>
 @end
-@implementation StainDrag
+@implementation ClotDrag
 - (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
     (void)s;
     (void)context;
@@ -217,25 +226,25 @@ void bs_choose_folder(void) {
 }
 @end
 
-void bs_drag_out(NSView *view, NSEvent *e) {
-    static StainDrag *source;
-    if (!source) source = [StainDrag new];
-    if (!bs_doc()) return;
+void bc_drag_out(NSView *view, NSEvent *e) {
+    static ClotDrag *source;
+    if (!source) source = [ClotDrag new];
+    if (!bc_doc()) return;
     // Left for the system to clean up: apps like Yoink read the file much later.
-    NSString *path = write_into([NSTemporaryDirectory() stringByAppendingPathComponent:@"BloodStain"]);
+    NSString *path = write_into([NSTemporaryDirectory() stringByAppendingPathComponent:@"BloodClot"]);
     if (!path) return;
     NSDraggingItem *it = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:path]];
-    CGFloat w = (CGFloat)CGImageGetWidth(bs_doc()), h = (CGFloat)CGImageGetHeight(bs_doc()), k = MIN(1, 160 / MAX(w, h));
+    CGFloat w = (CGFloat)CGImageGetWidth(bc_doc()), h = (CGFloat)CGImageGetHeight(bc_doc()), k = MIN(1, 160 / MAX(w, h));
     NSPoint at = [view convertPoint:e.locationInWindow fromView:nil];
-    NSImage *img = [[NSImage alloc] initWithCGImage:bs_doc() size:NSMakeSize(w * k, h * k)];
+    NSImage *img = [[NSImage alloc] initWithCGImage:bc_doc() size:NSMakeSize(w * k, h * k)];
     [it setDraggingFrame:NSMakeRect(at.x - w * k / 2, at.y - h * k / 2, w * k, h * k) contents:img];
     [view beginDraggingSessionWithItems:@[ it ] event:e source:source];
 }
 
 #pragma mark - Panels
 
-void bs_dress_panel(NSPanel *p) {
-    p.title = kStainPanel;
+void bc_dress_panel(NSPanel *p) {
+    p.title = kClotPanel;
     p.releasedWhenClosed = NO;
     p.level = NSStatusWindowLevel;
     p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
@@ -245,9 +254,9 @@ void bs_dress_panel(NSPanel *p) {
     p.hasShadow = YES;
 }
 
-NSPanel *bs_panel(NSRect frame) {
+NSPanel *bc_panel(NSRect frame) {
     NSPanel *p = [[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-    bs_dress_panel(p);
+    bc_dress_panel(p);
     return p;
 }
 
@@ -265,7 +274,7 @@ static NSColor *ground(void) { return [NSColor colorWithSRGBRed:0.055 green:0.04
 static NSColor *red(void) { return [NSColor colorWithSRGBRed:0.863 green:0.122 blue:0.227 alpha:1]; }
 
 // A message that can be thrown away with an upward drag.
-@interface StainToast : NSView
+@interface ClotToast : NSView
 @property(nonatomic) NSPoint from;
 @end
 static NSPanel *g_toast;
@@ -277,7 +286,7 @@ static void toast_away(void) {
     if (p) fade(p, nil);
 }
 
-@implementation StainToast
+@implementation ClotToast
 - (BOOL)acceptsFirstMouse:(NSEvent *)e {
     (void)e;
     return YES;
@@ -294,11 +303,11 @@ static void toast_away(void) {
 - (void)picked:(id)sender {
     (void)sender;
     toast_away();
-    bs_push(BS_UNBREAK);
+    bc_push(BC_UNBREAK);
 }
 @end
 
-void bs_toast(NSString *text, NSString *action) {
+void bc_toast(NSString *text, NSString *action) {
     [g_toast orderOut:nil];
     NSTextField *label = [NSTextField labelWithString:text];
     label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
@@ -314,9 +323,9 @@ void bs_toast(NSString *text, NSString *action) {
         [b sizeToFit];
     }
     CGFloat w = words + 48 + (b ? b.frame.size.width + 8 : 0);
-    NSRect room = bs_mouse_screen().visibleFrame;
-    NSPanel *p = bs_panel(NSMakeRect(round(NSMidX(room) - w / 2), NSMaxY(room) - h - 12, w, h));
-    StainToast *v = [[StainToast alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+    NSRect room = bc_mouse_screen().visibleFrame;
+    NSPanel *p = bc_panel(NSMakeRect(round(NSMidX(room) - w / 2), NSMaxY(room) - h - 12, w, h));
+    ClotToast *v = [[ClotToast alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
     v.wantsLayer = YES;
     v.layer.backgroundColor = ground().CGColor;
     v.layer.cornerRadius = h / 2;
@@ -343,30 +352,30 @@ void bs_toast(NSString *text, NSString *action) {
     });
 }
 
-void bs_say_unbreak(const uint8_t *text, size_t len) {
+void bc_say_unbreak(const uint8_t *text, size_t len) {
     @autoreleasepool {
-        if (g_notes != 2) bs_toast(text_of(text, len), @"Remove line breaks");
+        if (g_notes != 2) bc_toast(text_of(text, len), @"Remove line breaks");
     }
 }
 
-void bs_say(const uint8_t *text, size_t len) {
+void bc_say(const uint8_t *text, size_t len) {
     @autoreleasepool {
         NSString *what = text_of(text, len);
         if (g_notes == 2 || !what.length) return;
         // Only an app bundle may use notifications; asking without one ends the process.
         if (g_notes == 0 || !NSBundle.mainBundle.bundleIdentifier) {
-            bs_toast(what, nil);
+            bc_toast(what, nil);
             return;
         }
         UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
         [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *e) {
             (void)e;
             if (!granted) {
-                dispatch_async(dispatch_get_main_queue(), ^{ bs_toast(what, nil); });
+                dispatch_async(dispatch_get_main_queue(), ^{ bc_toast(what, nil); });
                 return;
             }
             UNMutableNotificationContent *c = [UNMutableNotificationContent new];
-            c.title = @"BloodStain";
+            c.title = @"BloodClot";
             c.body = what;
             [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:c trigger:nil] withCompletionHandler:nil];
         }];
@@ -375,7 +384,7 @@ void bs_say(const uint8_t *text, size_t len) {
 
 #pragma mark - Thumbnail
 
-@interface StainThumb : NSView
+@interface ClotThumb : NSView
 @property(nonatomic, strong) NSStackView *bar;
 @property(nonatomic) BOOL over;
 @property(nonatomic) BOOL pressed;
@@ -397,7 +406,7 @@ static void thumb_timer(void) {
     });
 }
 
-@implementation StainThumb {
+@implementation ClotThumb {
     BOOL _stay;
 }
 - (instancetype)initWithFrame:(NSRect)f image:(CGImageRef)img stay:(BOOL)stay {
@@ -414,7 +423,7 @@ static void thumb_timer(void) {
     pic.imageScaling = NSImageScaleProportionallyUpOrDown;
     [self addSubview:pic];
     NSMutableArray *buttons = [NSMutableArray array];
-    NSArray *all = @[ @[ @"doc.on.doc", @"Copy", @(BS_COPY) ], @[ @"square.and.arrow.down", @"Save", @(BS_SAVE) ], @[ @"pencil", @"Edit", @(BS_SHOW) ], @[ @"xmark", @"Close", @0 ] ];
+    NSArray *all = @[ @[ @"doc.on.doc", @"Copy", @(BC_COPY) ], @[ @"square.and.arrow.down", @"Save", @(BC_SAVE) ], @[ @"pencil", @"Edit", @(BC_SHOW) ], @[ @"xmark", @"Close", @0 ] ];
     for (NSArray *one in all) {
         NSImage *icon = [[NSImage imageWithSystemSymbolName:one[0] accessibilityDescription:one[1]] imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium]];
         NSButton *b = [NSButton buttonWithImage:icon target:self action:@selector(picked:)];
@@ -446,7 +455,7 @@ static void thumb_timer(void) {
     return YES;
 }
 - (void)picked:(NSButton *)b {
-    if (b.tag) bs_push((uint8_t)b.tag);
+    if (b.tag) bc_push((uint8_t)b.tag);
     thumb_away();
 }
 - (void)mouseEntered:(NSEvent *)e {
@@ -466,27 +475,27 @@ static void thumb_timer(void) {
 - (void)mouseDragged:(NSEvent *)e {
     if (!self.pressed) return;
     self.pressed = NO;
-    bs_drag_out(self, e);
+    bc_drag_out(self, e);
 }
 - (void)mouseUp:(NSEvent *)e {
     (void)e;
     if (!self.pressed) return;
     self.pressed = NO;
-    bs_push(BS_SHOW);
+    bc_push(BC_SHOW);
     thumb_away();
 }
 @end
 
-void bs_thumb(uint64_t stay) {
+void bc_thumb(uint64_t stay) {
     @autoreleasepool {
-        CGImageRef doc = bs_doc_final(CGRectNull);
+        CGImageRef doc = bc_doc_final(CGRectNull);
         if (!doc) return;
         [g_thumb orderOut:nil];
         CGFloat w = (CGFloat)CGImageGetWidth(doc), h = (CGFloat)CGImageGetHeight(doc), k = MIN(MIN(240 / w, 180 / h), 1);
         NSSize size = NSMakeSize(MAX(round(w * k), 172), MAX(round(h * k), 72));
-        NSRect room = bs_mouse_screen().visibleFrame;
-        NSPanel *p = bs_panel(NSMakeRect(NSMaxX(room) - size.width - 20, NSMinY(room) + 20, size.width, size.height));
-        p.contentView = [[StainThumb alloc] initWithFrame:(NSRect){NSZeroPoint, size} image:doc stay:stay != 0];
+        NSRect room = bc_mouse_screen().visibleFrame;
+        NSPanel *p = bc_panel(NSMakeRect(NSMaxX(room) - size.width - 20, NSMinY(room) + 20, size.width, size.height));
+        p.contentView = [[ClotThumb alloc] initWithFrame:(NSRect){NSZeroPoint, size} image:doc stay:stay != 0];
         CGImageRelease(doc);
         [p orderFrontRegardless];
         g_thumb = p;
@@ -497,11 +506,11 @@ void bs_thumb(uint64_t stay) {
 
 #pragma mark - Printing and colors
 
-void bs_print(void) {
+void bc_print(void) {
     @autoreleasepool {
-        CGImageRef img = bs_doc_final(CGRectNull);
+        CGImageRef img = bc_doc_final(CGRectNull);
         if (!img) return;
-        NSSize size = NSMakeSize((CGFloat)CGImageGetWidth(img) / bs_doc_scale(), (CGFloat)CGImageGetHeight(img) / bs_doc_scale());
+        NSSize size = NSMakeSize((CGFloat)CGImageGetWidth(img) / bc_doc_scale(), (CGFloat)CGImageGetHeight(img) / bc_doc_scale());
         NSImageView *v = [NSImageView imageViewWithImage:[[NSImage alloc] initWithCGImage:img size:size]];
         CGImageRelease(img);
         v.frame = (NSRect){NSZeroPoint, size};
@@ -515,22 +524,22 @@ void bs_print(void) {
     }
 }
 
-@interface StainColor : NSObject
+@interface ClotColor : NSObject
 @end
 static uint32_t g_picked;
-@implementation StainColor
+@implementation ClotColor
 - (void)changed:(NSColorPanel *)p {
     NSColor *c = [p.color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     if (!c) return;
     g_picked = (uint32_t)lround(c.redComponent * 255) << 16 | (uint32_t)lround(c.greenComponent * 255) << 8 | (uint32_t)lround(c.blueComponent * 255);
-    bs_push(BS_COLOR);
+    bc_push(BC_COLOR);
 }
 @end
 
-void bs_pick_color(uint64_t rgb) {
+void bc_pick_color(uint64_t rgb) {
     @autoreleasepool {
-        static StainColor *target;
-        if (!target) target = [StainColor new];
+        static ClotColor *target;
+        if (!target) target = [ClotColor new];
         NSColorPanel *p = NSColorPanel.sharedColorPanel;
         p.target = nil;
         p.showsAlpha = NO;
@@ -542,14 +551,14 @@ void bs_pick_color(uint64_t rgb) {
     }
 }
 
-uint64_t bs_picked_color(void) { return g_picked; }
+uint64_t bc_picked_color(void) { return g_picked; }
 
 #pragma mark - Tips
 
 static NSPanel *g_tip;
 static uint64_t g_tip_round;
 
-void bs_tip(const uint8_t *text, size_t len) {
+void bc_tip(const uint8_t *text, size_t len) {
     @autoreleasepool {
         NSString *what = text_of(text, len);
         BOOL shown = g_tip != nil;
@@ -568,10 +577,10 @@ void bs_tip(const uint8_t *text, size_t len) {
             label.selectable = NO;
             NSSize s = [label.cell cellSizeForBounds:NSMakeRect(0, 0, 280, 400)];
             NSPoint m = NSEvent.mouseLocation;
-            NSRect room = bs_mouse_screen().visibleFrame;
+            NSRect room = bc_mouse_screen().visibleFrame;
             CGFloat w = ceil(s.width) + 20, h = ceil(s.height) + 14, y = m.y - 22 - h;
             if (y < room.origin.y) y = m.y + 14;
-            g_tip = bs_panel(NSMakeRect(MIN(MAX(rint(m.x - w / 2), room.origin.x + 4), NSMaxX(room) - w - 4), rint(y), w, h));
+            g_tip = bc_panel(NSMakeRect(MIN(MAX(rint(m.x - w / 2), room.origin.x + 4), NSMaxX(room) - w - 4), rint(y), w, h));
             g_tip.level = NSPopUpMenuWindowLevel;
             g_tip.ignoresMouseEvents = YES;
             NSView *v = g_tip.contentView;

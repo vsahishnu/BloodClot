@@ -1,13 +1,13 @@
 // The captures. For an area or a window every screen is photographed, the photographs are laid over the
 // screens, and the user chooses on them. Nothing moves underneath, and an area is cut from what was shown.
-#import "stain_area.h"
-#import "stain_mac.h"
+#import "clot_area.h"
+#import "clot_mac.h"
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 static const CGFloat kLeast = 3, kZoom = 10, kSlow = 0.2, kLens = 132;
 
-@class StainArea;
+@class ClotArea;
 
 static uint64_t g_pointer, g_window, g_system, g_lens, g_wait = 3;
 // Grows with each capture, so that an answer or a timer from an earlier one does nothing.
@@ -23,16 +23,16 @@ static NSArray<NSArray *> *g_windows;
 static CGDirectDisplayID g_last_display;
 static CGRect g_last;
 static NSTimer *g_count;
-// What an area is chosen for: BS_AREA, BS_TEXT_AREA, BS_SCROLL or BS_SCROLL_UP.
-static uint64_t g_goal = BS_AREA;
+// What an area is chosen for: BC_AREA, BC_TEXT_AREA, BC_SCROLL or BC_SCROLL_UP.
+static uint64_t g_goal = BC_AREA;
 static NSString *g_app;
 static BOOL g_dressed;
 
-int32_t bs_shot_dressed(void) { return g_dressed ? 1 : 0; }
+int32_t bc_shot_dressed(void) { return g_dressed ? 1 : 0; }
 
-NSString *bs_shot_app(void) { return g_app; }
+NSString *bc_shot_app(void) { return g_app; }
 
-void bs_shoot_options(uint64_t pointer, uint64_t window, uint64_t system, uint64_t lens, uint64_t delay) {
+void bc_shoot_options(uint64_t pointer, uint64_t window, uint64_t system, uint64_t lens, uint64_t delay) {
     g_pointer = pointer;
     g_window = window;
     g_system = system;
@@ -56,7 +56,7 @@ static void finish(uint8_t what) {
     uncover();
     g_content = nil;
     g_windows = nil;
-    bs_push(what);
+    bc_push(what);
 }
 
 static CGFloat main_height(void) { return NSScreen.screens.firstObject.frame.size.height; }
@@ -90,7 +90,7 @@ static void photograph(NSNumber *only, BOOL pointer, void (^then)(NSDictionary<N
         (void)error;
         NSMutableArray<SCWindow *> *own = [NSMutableArray array];
         for (SCWindow *w in content.windows)
-            if (w.owningApplication.processID == getpid() && [w.title isEqualToString:kStainPanel]) [own addObject:w];
+            if (w.owningApplication.processID == getpid() && [w.title isEqualToString:kClotPanel]) [own addObject:w];
         dispatch_group_t all = dispatch_group_create();
         NSMutableDictionary<NSNumber *, id> *shots = [NSMutableDictionary dictionary];
         for (SCDisplay *d in content.displays) {
@@ -114,7 +114,7 @@ static void photograph(NSNumber *only, BOOL pointer, void (^then)(NSDictionary<N
             if (round != g_round || !g_busy) return;
             g_content = content;
             if (shots.count) then(shots);
-            else finish(BS_FAILED);
+            else finish(BC_FAILED);
         });
     }];
 }
@@ -163,7 +163,7 @@ static void shoot_window(CGWindowID id, SCShareableContent *content) {
     for (SCWindow *w in content.windows)
         if (w.windowID == id) win = w;
     if (!win) {
-        finish(BS_FAILED);
+        finish(BC_FAILED);
         return;
     }
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:win];
@@ -182,9 +182,9 @@ static void shoot_window(CGWindowID id, SCShareableContent *content) {
             if (round == g_round && g_busy) {
                 CGImageRef out = img ? dressed(img, scale, CGPointMake(CGRectGetMidX(win.frame), CGRectGetMidY(win.frame))) : NULL;
                 g_dressed = g_window != 1;
-                if (out) bs_doc_set(out, scale);
+                if (out) bc_doc_set(out, scale);
                 CGImageRelease(out);
-                finish(out ? BS_CAPTURED : BS_FAILED);
+                finish(out ? BC_CAPTURED : BC_FAILED);
             }
             CGImageRelease(img);
         });
@@ -207,15 +207,15 @@ static NSArray<NSArray *> *windows_of(pid_t pid) {
 
 #pragma mark - Choosing on the frozen screens
 
-@interface StainPanel : NSPanel
+@interface ClotPanel : NSPanel
 @end
-@implementation StainPanel
+@implementation ClotPanel
 - (BOOL)canBecomeKeyWindow {
     return YES;
 }
 @end
 
-@interface StainArea : NSView
+@interface ClotArea : NSView
 @property(nonatomic) CGImageRef shot;
 @property(nonatomic) CGDirectDisplayID display;
 @property(nonatomic) CGRect place;
@@ -232,7 +232,7 @@ static NSArray<NSArray *> *windows_of(pid_t pid) {
 
 static void use_system_selector(void);
 
-@implementation StainArea
+@implementation ClotArea
 - (instancetype)initWithFrame:(NSRect)frame shot:(CGImageRef)shot screen:(NSScreen *)screen picking:(BOOL)picking {
     if (!(self = [super initWithFrame:frame])) return nil;
     _shot = CGImageRetain(shot);
@@ -479,7 +479,7 @@ static void use_system_selector(void);
         [self refresh];
         return;
     }
-    if (g_goal == BS_SCROLL || g_goal == BS_SCROLL_UP) {
+    if (g_goal == BC_SCROLL || g_goal == BC_SCROLL_UP) {
         if (area.size.width < 60 || area.size.height < 60) {
             [self refresh];
             return;
@@ -488,27 +488,27 @@ static void use_system_selector(void);
         g_busy = NO;
         g_round++;
         uncover();
-        bs_scroll_begin(display, screen_of(display), area, g_goal == BS_SCROLL_UP);
+        bc_scroll_begin(display, screen_of(display), area, g_goal == BC_SCROLL_UP);
         return;
     }
     CGImageRef part = cut(self.shot, area, self.bounds.size);
-    if (part && g_goal == BS_TEXT_AREA) {
-        bs_read_image(part);
+    if (part && g_goal == BC_TEXT_AREA) {
+        bc_read_image(part);
         CGImageRelease(part);
-        finish(BS_CANCELED);
+        finish(BC_READING);
         return;
     }
     if (part) {
-        bs_doc_set(part, self.scale);
+        bc_doc_set(part, self.scale);
         g_last_display = self.display;
         g_last = area;
     }
     CGImageRelease(part);
-    finish(part ? BS_CAPTURED : BS_FAILED);
+    finish(part ? BC_CAPTURED : BC_FAILED);
 }
 - (void)rightMouseDown:(NSEvent *)e {
     (void)e;
-    finish(BS_CANCELED);
+    finish(BC_CANCELED);
 }
 - (void)flagsChanged:(NSEvent *)e {
     self.square = (e.modifierFlags & NSEventModifierFlagShift) != 0;
@@ -517,7 +517,7 @@ static void use_system_selector(void);
 - (void)keyDown:(NSEvent *)e {
     CGFloat step = ((e.modifierFlags & NSEventModifierFlagShift) ? 10 : 1) / self.scale;
     switch (e.keyCode) {
-    case 53: finish(BS_CANCELED); return;
+    case 53: finish(BC_CANCELED); return;
     case 0: case 123: [self move:CGPointMake(-step, 0)]; break;
     case 2: case 124: [self move:CGPointMake(step, 0)]; break;
     case 1: case 125: [self move:CGPointMake(0, step)]; break;
@@ -529,13 +529,13 @@ static void use_system_selector(void);
         self.zoomed = YES;
         break;
     case 49:
-        if (e.isARepeat || self.dragging || g_goal != BS_AREA) return;
+        if (e.isARepeat || self.dragging || g_goal != BC_AREA) return;
         if (self.picking) {
             use_system_selector();
             return;
         }
         for (NSPanel *p in g_panels) {
-            StainArea *v = p.contentView;
+            ClotArea *v = p.contentView;
             v.picking = YES;
             v.zoomed = NO;
             [v refresh];
@@ -554,7 +554,7 @@ static void use_system_selector(void);
 }
 - (void)cancelOperation:(id)sender {
     (void)sender;
-    finish(BS_CANCELED);
+    finish(BC_CANCELED);
 }
 @end
 
@@ -567,7 +567,7 @@ static BOOL holds_keyboard(void) {
 // Screens covered by a picture that hears no keys would look like a frozen Mac.
 static void leave_when_deaf(uint64_t round, int64_t after) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, after), dispatch_get_main_queue(), ^{
-        if (round == g_round && g_busy && g_panels && !holds_keyboard()) finish(BS_CANCELED);
+        if (round == g_round && g_busy && g_panels && !holds_keyboard()) finish(BC_CANCELED);
     });
 }
 
@@ -575,16 +575,16 @@ static void cover(NSDictionary<NSNumber *, id> *shots, BOOL picking) {
     uint64_t round = g_round;
     g_windows = windows_of(0);
     g_panels = [NSMutableArray array];
-    NSScreen *under = bs_mouse_screen();
+    NSScreen *under = bc_mouse_screen();
     NSPanel *first = nil;
     for (NSNumber *key in shots) {
         NSScreen *screen = screen_of(key.unsignedIntValue);
         if (!screen) continue;
-        StainPanel *p = [[StainPanel alloc] initWithContentRect:screen.frame
+        ClotPanel *p = [[ClotPanel alloc] initWithContentRect:screen.frame
                                                       styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                                         backing:NSBackingStoreBuffered
                                                           defer:NO];
-        p.title = kStainPanel;
+        p.title = kClotPanel;
         p.releasedWhenClosed = NO;
         p.level = CGShieldingWindowLevel();
         p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
@@ -592,7 +592,7 @@ static void cover(NSDictionary<NSNumber *, id> *shots, BOOL picking) {
         p.hidesOnDeactivate = NO;
         p.hasShadow = NO;
         p.acceptsMouseMovedEvents = YES;
-        StainArea *v = [[StainArea alloc] initWithFrame:(NSRect){NSZeroPoint, screen.frame.size} shot:(__bridge CGImageRef)shots[key] screen:screen picking:picking];
+        ClotArea *v = [[ClotArea alloc] initWithFrame:(NSRect){NSZeroPoint, screen.frame.size} shot:(__bridge CGImageRef)shots[key] screen:screen picking:picking];
         p.contentView = v;
         [p setFrame:screen.frame display:YES];
         if (screen == under) {
@@ -607,7 +607,7 @@ static void cover(NSDictionary<NSNumber *, id> *shots, BOOL picking) {
         if (!first || screen == under) first = p;
     }
     if (!first) {
-        finish(BS_FAILED);
+        finish(BC_FAILED);
         return;
     }
     [first makeKeyWindow];
@@ -632,90 +632,176 @@ static void use_system_selector(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (round != g_round) return;
             const char *p = path.UTF8String;
-            int32_t ok = bs_doc_open((const uint8_t *)p, strlen(p));
+            int32_t ok = bc_doc_open((const uint8_t *)p, strlen(p));
             [NSFileManager.defaultManager removeItemAtPath:path error:nil];
             // Escape leaves no file.
-            finish(ok ? BS_CAPTURED : BS_CANCELED);
+            finish(ok ? BC_CAPTURED : BC_CANCELED);
         });
     };
-    if (![t launchAndReturnError:nil]) finish(BS_FAILED);
+    if (![t launchAndReturnError:nil]) finish(BC_FAILED);
 }
 
 #pragma mark - Starting
 
 static void shoot_screen(void) {
-    CGDirectDisplayID disp = display_of(bs_mouse_screen());
+    CGDirectDisplayID disp = display_of(bc_mouse_screen());
     photograph(@(disp), g_pointer != 2, ^(NSDictionary<NSNumber *, id> *shots) {
         CGImageRef img = (__bridge CGImageRef)shots[@(disp)];
-        if (img) bs_doc_set(img, screen_of(disp).backingScaleFactor);
-        finish(img ? BS_CAPTURED : BS_FAILED);
+        if (img) bc_doc_set(img, screen_of(disp).backingScaleFactor);
+        finish(img ? BC_CAPTURED : BC_FAILED);
     });
 }
 
 static void count_down(void) {
     __block uint64_t left = g_wait;
-    bs_tray_title([NSString stringWithFormat:@" %llu", left]);
+    bc_tray_title([NSString stringWithFormat:@" %llu", left]);
     g_count = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {
         if (--left > 0) {
-            bs_tray_title([NSString stringWithFormat:@" %llu", left]);
+            bc_tray_title([NSString stringWithFormat:@" %llu", left]);
             return;
         }
         [t invalidate];
         g_count = nil;
-        bs_tray_title(@"");
+        bc_tray_title(@"");
         shoot_screen();
     }];
 }
 
-int32_t bs_shoot(uint64_t kind) {
+static void begin(void) {
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (front.processIdentifier != getpid()) g_app = front.localizedName;
+    g_busy = YES;
+    g_dressed = NO;
+    g_delay = 0;
+    g_began = CACurrentMediaTime();
+    g_round++;
+}
+
+int32_t bc_shoot_rect(double x, double y, double w, double h, uint64_t read) {
+    @autoreleasepool {
+        if (g_busy || g_count) return 0;
+        CGRect want = CGRectMake(x, y, w, h), most = CGRectNull;
+        NSScreen *on = nil;
+        for (NSScreen *s in NSScreen.screens) {
+            CGRect part = CGRectIntersection(place_of(s), want);
+            if (CGRectIsEmpty(part) || (on && part.size.width * part.size.height <= most.size.width * most.size.height)) continue;
+            most = part;
+            on = s;
+        }
+        if (!on) return -1;
+        CGRect place = place_of(on), area = CGRectOffset(most, -place.origin.x, -place.origin.y);
+        CGDirectDisplayID disp = display_of(on);
+        begin();
+        photograph(@(disp), g_pointer == 1 && !read, ^(NSDictionary<NSNumber *, id> *shots) {
+            CGImageRef img = (__bridge CGImageRef)shots[@(disp)], part = img ? cut(img, area, place.size) : NULL;
+            if (part && read) bc_read_image(part);
+            else if (part) bc_doc_set(part, on.backingScaleFactor);
+            CGImageRelease(part);
+            finish(!part ? BC_FAILED : read ? BC_READING : BC_CAPTURED);
+        });
+        return 1;
+    }
+}
+
+int32_t bc_shoot_window(uint64_t id_) {
+    @autoreleasepool {
+        if (g_busy || g_count) return 0;
+        begin();
+        uint64_t round = g_round;
+        [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO completionHandler:^(SCShareableContent *content, NSError *e) {
+            (void)e;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (round == g_round && g_busy) shoot_window((CGWindowID)id_, content);
+            });
+        }];
+        return 1;
+    }
+}
+
+static NSArray<NSDictionary *> *listed(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *w in all) {
+        CGRect r;
+        if ([w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowAlpha] doubleValue] < 0.05) continue;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r) || r.size.width < 40 || r.size.height < 40) continue;
+        [out addObject:@{
+            @"id" : w[(id)kCGWindowNumber], @"app" : w[(id)kCGWindowOwnerName] ?: @"", @"title" : w[(id)kCGWindowName] ?: @"",
+            @"x" : @(r.origin.x), @"y" : @(r.origin.y), @"width" : @(r.size.width), @"height" : @(r.size.height)
+        }];
+    }
+    return out;
+}
+
+void bc_windows(uint64_t json) {
+    @autoreleasepool {
+        NSArray<NSDictionary *> *all = listed();
+        if (json) {
+            NSData *d = [NSJSONSerialization dataWithJSONObject:all options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:nil];
+            bc_text_set(BC_TEXT_WINDOWS, d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"[]");
+            return;
+        }
+        NSMutableArray *lines = [NSMutableArray array];
+        for (NSDictionary *w in all) {
+            NSString *title = [[w[@"title"] componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+            [lines addObject:[NSString stringWithFormat:@"%@\t%@\t%@,%@,%@,%@\t%@", w[@"id"], w[@"app"], w[@"x"], w[@"y"], w[@"width"], w[@"height"], title]];
+        }
+        bc_text_set(BC_TEXT_WINDOWS, [lines componentsJoinedByString:@"\n"]);
+    }
+}
+
+uint64_t bc_window_of(const uint8_t *app, size_t len) {
+    @autoreleasepool {
+        NSString *want = len ? [[NSString alloc] initWithBytes:app length:len encoding:NSUTF8StringEncoding] : nil;
+        for (NSDictionary *w in listed())
+            if (want && [w[@"app"] caseInsensitiveCompare:want] == NSOrderedSame) return [w[@"id"] unsignedLongLongValue];
+        return 0;
+    }
+}
+
+int32_t bc_shoot(uint64_t kind) {
     @autoreleasepool {
         if (g_count) {
             [g_count invalidate];
             g_count = nil;
-            bs_tray_title(@"");
-            finish(BS_CANCELED);
-            if (kind == BS_DELAYED) return 1;
+            bc_tray_title(@"");
+            finish(BC_CANCELED);
+            if (kind == BC_DELAYED) return 1;
         }
         if (g_busy) return 0;
-        if (bs_scroll_done()) return kind == BS_SCROLL || kind == BS_SCROLL_UP;
-        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
-        if (front.processIdentifier != getpid()) g_app = front.localizedName;
-        g_goal = kind == BS_TEXT_AREA || kind == BS_SCROLL || kind == BS_SCROLL_UP ? kind : BS_AREA;
-        g_busy = YES;
-        g_dressed = NO;
-        g_delay = 0;
-        g_began = CACurrentMediaTime();
-        g_round++;
+        if (bc_scroll_done()) return kind == BC_SCROLL || kind == BC_SCROLL_UP;
+        g_goal = kind == BC_TEXT_AREA || kind == BC_SCROLL || kind == BC_SCROLL_UP ? kind : BC_AREA;
+        begin();
         switch (kind) {
-        case BS_AREA:
+        case BC_AREA:
             if (g_system) use_system_selector();
             else photograph(nil, g_pointer == 1, ^(NSDictionary *shots) { cover(shots, NO); });
             break;
-        case BS_TEXT_AREA:
-        case BS_SCROLL:
-        case BS_SCROLL_UP: photograph(nil, NO, ^(NSDictionary *shots) { cover(shots, NO); }); break;
-        case BS_WINDOW: photograph(nil, NO, ^(NSDictionary *shots) { cover(shots, YES); }); break;
-        case BS_FULL: shoot_screen(); break;
-        case BS_DELAYED:
+        case BC_TEXT_AREA:
+        case BC_SCROLL:
+        case BC_SCROLL_UP: photograph(nil, NO, ^(NSDictionary *shots) { cover(shots, NO); }); break;
+        case BC_WINDOW: photograph(nil, NO, ^(NSDictionary *shots) { cover(shots, YES); }); break;
+        case BC_FULL: shoot_screen(); break;
+        case BC_DELAYED:
             if (g_wait) count_down();
             else shoot_screen();
             break;
-        case BS_REPEAT: {
+        case BC_REPEAT: {
             NSScreen *s = g_last_display ? screen_of(g_last_display) : nil;
             if (!s) {
-                finish(BS_NO_AREA);
+                finish(BC_NO_AREA);
                 break;
             }
             CGDirectDisplayID disp = g_last_display;
             photograph(@(disp), g_pointer == 1, ^(NSDictionary<NSNumber *, id> *shots) {
                 CGImageRef img = (__bridge CGImageRef)shots[@(disp)], part = img ? cut(img, g_last, s.frame.size) : NULL;
-                if (part) bs_doc_set(part, s.backingScaleFactor);
+                if (part) bc_doc_set(part, s.backingScaleFactor);
                 CGImageRelease(part);
-                finish(part ? BS_CAPTURED : BS_FAILED);
+                finish(part ? BC_CAPTURED : BC_FAILED);
             });
             break;
         }
-        case BS_ACTIVE: {
+        case BC_ACTIVE: {
             NSArray *one = windows_of(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier).firstObject;
             // Nothing in front, as on an empty desktop: let the user point at one.
             if (!one) {
@@ -731,15 +817,15 @@ int32_t bs_shoot(uint64_t kind) {
             }];
             break;
         }
-        default: finish(BS_CANCELED);
+        default: finish(BC_CANCELED);
         }
         return 1;
     }
 }
 
-double bs_area_delay(void) { return g_delay; }
+double bc_area_delay(void) { return g_delay; }
 
-void bs_area_drive(double x, double y, double w, double h) {
+void bc_area_drive(double x, double y, double w, double h) {
     @autoreleasepool {
         NSPanel *p = nil;
         for (NSPanel *q in g_panels)
@@ -753,7 +839,7 @@ void bs_area_drive(double x, double y, double w, double h) {
     }
 }
 
-void bs_area_key(uint64_t code) {
+void bc_area_key(uint64_t code) {
     @autoreleasepool {
         for (NSPanel *p in [g_panels copy]) {
             if (!p.keyWindow) continue;

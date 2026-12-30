@@ -1,0 +1,360 @@
+/// The `bloodclot` command: what its words mean. The app reads them; the terminal side only passes them on.
+namespace clot
+
+pub enum Command {
+    Capture(Shot)
+    Windows { json: bool }
+    /// Reads text or codes: of the picture, a file, an area on the screen, or one the user picks.
+    ReadPicture
+    ReadFile(str)
+    ReadArea(Area)
+    ReadPicked
+    Open { path: str, quiet: bool }
+    Paste { quiet: bool }
+    Save(str)
+    Copy
+    Status
+    Show
+    Close
+    Settings
+    Quit
+    Crop(Area)
+    Uncrop
+    Rotate { clockwise: bool }
+    Resize(u64)
+    Lay(Backdrop)
+    Draw(Mark)
+    Undo
+    Redo
+    Merge
+    Color { x: f64, y: f64 }
+    Turn(i64)
+}
+
+@derive(Eq, Show)
+pub struct Shot {
+    pub act: Act = .Area
+    pub up: bool = false
+    /// Instead of asking: a place on the screen, a window's number, or an app's front window.
+    pub rect: Option<Area> = .None
+    pub window: u64 = 0
+    pub app: str = ""
+    /// Seconds; 0 for what the settings say.
+    pub delay: u64 = 0
+    /// Puts it beside the picture that is there.
+    pub add: bool = false
+    /// Without the backdrop of the settings.
+    pub plain: bool = false
+    pub out: str = ""
+    pub then: Vec<Then> = []
+}
+
+/// Words that can't be understood, and why.
+@derive(Eq, Show)
+pub struct Wrong { pub what: str }
+
+/// The words of a command, apart from its options.
+struct Words {
+    all: Vec<str> = []
+    options: Vec<(str, str)> = []
+}
+
+const VALUED: [str; 10] = ["out", "rect", "id", "app", "delay", "color", "size", "style", "room", "corners"]
+const BARE: [str; 10] = ["copy", "save", "edit", "thumbnail", "plain", "add", "up", "json", "quiet", "shadow"]
+
+fn listed(all: [str], one: str) -> bool {
+    for a in all { if a.eq(one) { return true } }
+    false
+}
+
+/// Tells words from options, of which only those in `allowed` may be there.
+fn sort_words(args: [str], allowed: [str]) -> Words fails { Wrong } {
+    let out = Words {}
+    let i: u64 = 0
+    let only_words = false
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a.eq("--") && !only_words { only_words = true; continue }
+        if only_words || !a.starts_with("--") { out.all.push(a); continue }
+        let name = a[2..a.len()].clone()
+        if !listed(allowed, name) { fail Wrong { what: if listed(VALUED, name) || listed(BARE, name) { "$a doesn't go with this command" } else { "there is no option $a" } } }
+        if listed(VALUED, name) {
+            if i >= args.len() { fail Wrong { what: "$a needs a value" } }
+            out.options.push((name, args[i].clone()))
+            i += 1
+        } else { out.options.push((name, "")) }
+    }
+    out
+}
+
+fn Words.has(w: Words, name: str) -> bool {
+    for o in w.options { if o.0.eq(name) { return true } }
+    false
+}
+
+fn Words.value(w: Words, name: str) -> str {
+    for o in w.options { if o.0.eq(name) { return o.1.clone() } }
+    ""
+}
+
+fn Words.count(w: Words, n: u64, usage: str) fails { Wrong } {
+    if w.all.len() != n { fail Wrong { what: "it should be: bloodclot $usage" } }
+}
+
+fn number(t: str) -> f64 fails { Wrong } {
+    let r = try std.num.parse_f64(t)
+    let .Some(n) = r.ok() else { fail Wrong { what: "\"$t\" is not a number" } }
+    n
+}
+
+fn whole(t: str, lo: u64, hi: u64) -> u64 fails { Wrong } {
+    let r: Option<u64> = try std.num.parse_u64(t)
+    let n = r ?? hi + 1
+    if n < lo || n > hi { fail Wrong { what: "\"$t\" should be a whole number from $lo to $hi" } }
+    n
+}
+
+/// Four words or numbers: x, y, width and height.
+fn rect_of(t: [str]) -> Area fails { Wrong } {
+    if t.len() != 4 { fail Wrong { what: "an area is x, y, width and height" } }
+    let a = Area { x: number(t[0])?, y: number(t[1])?, w: number(t[2])?, h: number(t[3])? }
+    if a.w < 1.0 || a.h < 1.0 { fail Wrong { what: "an area needs a width and a height" } }
+    a
+}
+
+/// A path as it is from the folder `cwd`.
+fn from_folder(cwd: str, path: str) -> str { if path.starts_with("/") { path.clone() } else { std.path.join(cwd, path) } }
+
+pub fn command_of(cwd: str, args: [str]) -> Command fails { Wrong } {
+    if args.len() == 0 { fail Wrong { what: "there is no command" } }
+    let rest: Vec<str> = []
+    for i in 1..args.len() { rest.push(args[i].clone()) }
+    match args[0] {
+        "capture" => .Capture(shot_of(cwd, rest)?)
+        "windows" => { let w = sort_words(rest, ["json"])?; w.count(0, "windows [--json]")?; .Windows { json: w.has("json") } }
+        "read" => {
+            let w = sort_words(rest, ["rect"])?
+            if w.has("rect") { w.count(0, "read --rect x,y,w,h")?; return .ReadArea(rect_of(w.value("rect").split(","))?) }
+            if w.all.is_empty() { return .ReadPicture }
+            w.count(1, "read [FILE | area | --rect x,y,w,h]")?
+            if w.all[0].eq("area") { .ReadPicked } else { .ReadFile(from_folder(cwd, w.all[0])) }
+        }
+        "open" => { let w = sort_words(rest, ["quiet"])?; w.count(1, "open FILE [--quiet]")?; .Open { path: from_folder(cwd, w.all[0]), quiet: w.has("quiet") } }
+        "paste" => { let w = sort_words(rest, ["quiet"])?; w.count(0, "paste [--quiet]")?; .Paste { quiet: w.has("quiet") } }
+        "save" => { let w = sort_words(rest, ["out"])?; w.count(0, "save [--out FILE]")?; .Save(if w.has("out") { from_folder(cwd, w.value("out")) } else { "" }) }
+        "crop" => {
+            let w = sort_words(rest, [])?
+            if w.all.len() == 1 && w.all[0].eq("reset") { .Uncrop } else { .Crop(rect_of(w.all)?) }
+        }
+        "rotate" => {
+            let w = sort_words(rest, [])?
+            w.count(1, "rotate left|right")?
+            if !listed(["left", "right"], w.all[0]) { fail Wrong { what: "it should be: bloodclot rotate left|right" } }
+            .Rotate { clockwise: w.all[0].eq("right") }
+        }
+        "resize" => { let w = sort_words(rest, [])?; w.count(1, "resize WIDTH")?; .Resize(whole(w.all[0], 1, 32768)?) }
+        "backdrop" => .Lay(backdrop_of(rest)?)
+        "draw" => .Draw(mark_of(rest)?)
+        "color" => { let w = sort_words(rest, [])?; w.count(2, "color X Y")?; .Color { x: number(w.all[0])?, y: number(w.all[1])? } }
+        _ => {
+            let c: Command = match args[0] {
+                "copy" => .Copy
+                "status" => .Status
+                "show" => .Show
+                "close" => .Close
+                "settings" => .Settings
+                "quit" => .Quit
+                "undo" => .Undo
+                "redo" => .Redo
+                "merge" => .Merge
+                "previous" => .Turn(-1)
+                "next" => .Turn(1)
+                _ => fail Wrong { what: "there is no command \"${args[0]}\"" }
+            }
+            sort_words(rest, [])?.count(0, args[0])?
+            c
+        }
+    }
+}
+
+fn shot_of(cwd: str, args: [str]) -> Shot fails { Wrong } {
+    let w = sort_words(args, ["rect", "id", "app", "delay", "add", "plain", "up", "out", "copy", "save", "edit", "thumbnail"])?
+    let out = Shot { delay: if w.has("delay") { whole(w.value("delay"), 1, 60)? } else { 0 }, add: w.has("add"), plain: w.has("plain"), up: w.has("up") }
+    let kind = if w.all.is_empty() { "area" } else { w.all[0].clone() }
+    if w.all.len() > 1 { fail Wrong { what: "one capture at a time: \"${w.all[1]}\" is too much" } }
+    out.act = match kind {
+        "area" => .Area
+        "full" => .Full
+        "window" => .Window
+        "active" => .Active
+        "repeat" => .Repeat
+        "delayed" => .Delayed
+        "scroll" => .Scroll
+        _ => fail Wrong { what: "it captures area, full, window, active, repeat, delayed or scroll, not \"$kind\"" }
+    }
+    if w.has("rect") {
+        if out.act != .Area { fail Wrong { what: "--rect goes with area" } }
+        out.rect = .Some(rect_of(w.value("rect").split(","))?)
+    }
+    if (w.has("id") || w.has("app")) && out.act != .Window { fail Wrong { what: "--id and --app go with window" } }
+    if w.has("id") { out.window = whole(w.value("id"), 1, 0xffff_ffff)? }
+    out.app = w.value("app")
+    if out.up && out.act != .Scroll { fail Wrong { what: "--up goes with scroll" } }
+    if out.delay > 0 && out.act != .Delayed { fail Wrong { what: "--delay goes with delayed" } }
+    if w.has("out") { out.out = from_folder(cwd, w.value("out")) }
+    if w.has("copy") { out.then.push(.Copy) }
+    if w.has("save") { out.then.push(.Save) }
+    if w.has("edit") { out.then.push(.Edit) }
+    if w.has("thumbnail") { out.then.push(.Thumbnail) }
+    // A file is somewhere to go, so the settings needn't say where.
+    if w.has("out") && out.then.is_empty() { out.then.push(.Nowhere) }
+    if out.add && !out.then.is_empty() { fail Wrong { what: "--add puts it beside the picture; save or copy that afterwards" } }
+    out
+}
+
+/// The names of the backdrops, in the order of their numbers.
+const LAID: [str; 9] = ["none", "sunset", "crimson", "violet", "green", "amber", "graphite", "white", "wallpaper"]
+
+pub fn backdrop_name(kind: u64) -> str { if kind < LAID.len() { LAID[kind] } else { "none" } }
+
+fn backdrop_of(args: [str]) -> Backdrop fails { Wrong } {
+    let w = sort_words(args, ["room", "corners", "shadow"])?
+    w.count(1, "backdrop NAME [--room N] [--corners N] [--shadow]")?
+    let out = Backdrop { shadow: w.has("shadow") }
+    let known = false
+    for i in 0..LAID.len() { if w.all[0].eq(LAID[i]) { out.kind = i; known = true } }
+    if !known {
+        let names: Vec<str> = []
+        for n in LAID { names.push(n.clone()) }
+        fail Wrong { what: "the backdrops are ${std.text.join(names, ", ")}" }
+    }
+    if w.has("room") { out.pad = whole(w.value("room"), 0, 200)?.to_f64() }
+    if w.has("corners") { out.radius = whole(w.value("corners"), 0, 80)?.to_f64() }
+    out
+}
+
+const COLORS: [(str, u32); 7] = [("red", 0xdc1f3a), ("orange", 0xff8a00), ("yellow", 0xffe100), ("green", 0x2fbf5b), ("blue", 0x2f8cff), ("white", 0xffffff), ("black", 0x101010)]
+
+fn color_of(t: str) -> u32 fails { Wrong } {
+    for (name, c) in COLORS { if t.eq(name) { return c } }
+    let digits = if t.starts_with("#") { t[1..t.len()].clone() } else { t.clone() }
+    let out: u32 = 0
+    let good = digits.len() == 6
+    for i in 0..digits.len() {
+        let b = std.text.ascii_lower(digits.byte(i))
+        if b >= 48 && b <= 57 { out = out * 16 + (b - 48).to_u32() }
+        else if b >= 97 && b <= 102 { out = out * 16 + (b - 87).to_u32() }
+        else { good = false; break }
+        if i >= 6 { break }
+    }
+    if !good { fail Wrong { what: "\"$t\" is no color: use red, orange, yellow, green, blue, white, black or #RRGGBB" } }
+    out
+}
+
+fn mark_of(args: [str]) -> Mark fails { Wrong } {
+    let w = sort_words(args, ["color", "size", "style"])?
+    let tools = "arrow, line, highlight, magnifier, rect, oval, spotlight, blur, pixelate, erase, counter or text"
+    if w.all.is_empty() { fail Wrong { what: "it draws $tools" } }
+    let (kind, look): (Kind, u64) = match w.all[0] {
+        "arrow" => (.Arrow, 0)
+        "line" => (.Line, 0)
+        "highlight" => (.Marker, 0)
+        "magnifier" => (.Lens, 0)
+        "rect" => (.Rect, 0)
+        "oval" => (.Oval, 0)
+        "spotlight" => (.Spot, 0)
+        "pixelate" => (.Hide, 0)
+        "blur" => (.Hide, 1)
+        "erase" => (.Hide, 2)
+        "counter" => (.Counter, 0)
+        "text" => (.Text, 0)
+        _ => fail Wrong { what: "it draws $tools, not \"${w.all[0]}\"" }
+    }
+    let m = Mark { kind, style: look, size: if w.has("size") { whole(w.value("size"), 1, 5)? } else { 0 } }
+    let at: Vec<str> = []
+    for i in 1..w.all.len() { at.push(w.all[i].clone()) }
+    if kind.is_area() { m = m.with_area(rect_of(at)?) }
+    else if kind.has_ends() {
+        if at.len() != 4 { fail Wrong { what: "it goes from one point to another: ${w.all[0]} X Y X Y" } }
+        m.x0 = number(at[0])?
+        m.y0 = number(at[1])?
+        m.x1 = number(at[2])?
+        m.y1 = number(at[3])?
+    } else {
+        let words: u64 = if kind is .Text { 3 } else { 2 }
+        if at.len() != words { fail Wrong { what: if kind is .Text { "it should be: bloodclot draw text X Y \"TEXT\"" } else { "it should be: bloodclot draw counter X Y" } } }
+        m.x0 = number(at[0])?
+        m.y0 = number(at[1])?
+        m.x1 = m.x0
+        m.y1 = m.y0
+        if kind is .Text { m.text = at[2].clone() }
+    }
+    if kind is .Text && m.text.trim().is_empty() { fail Wrong { what: "the text is empty" } }
+    if w.has("color") {
+        if !kind.has_color() { fail Wrong { what: "${w.all[0]} has no color" } }
+        m.color = color_of(w.value("color"))?
+    } else { m.color = NO_COLOR }
+    if w.has("style") {
+        let names = kind.styles()
+        let known = false
+        for i in 0..names.len() { if std.text.eq_ignore_ascii_case(names[i], w.value("style")) { m.style = i; known = true } }
+        if !known { fail Wrong { what: if names.is_empty() { "${w.all[0]} has only one style" } else { "its styles are ${std.text.join(names, ", ")}" } } }
+    }
+    m
+}
+
+/// Stands for the color of the settings, as size 0 does for their size.
+pub const NO_COLOR: u32 = 0xffff_ffff
+
+/// What `bloodclot status` says.
+@derive(std.Json, Eq, Show)
+pub struct Report {
+    pub version: str
+    /// Whether there is a picture. Sizes are in pixels; `scale` is how many make a point.
+    pub picture: bool
+    pub width: u64
+    pub height: u64
+    pub scale: f64
+    pub drawings: u64
+    pub backdrop: str
+    pub editor_open: bool
+}
+
+pub fn help_text() -> str {
+    std.text.join([
+        "bloodclot: controls the BloodClot screenshot app",
+        "",
+        "Capture. The result becomes the current picture.",
+        "  capture area [--rect x,y,w,h]        an area you pick, or this one (points from the top left of the main screen)",
+        "  capture full | active | repeat       the screen the pointer is on, the front window, the last area again",
+        "  capture window [--id N | --app NAME] a window you pick, or this one",
+        "  capture delayed [--delay SECONDS]    the screen, a little later",
+        "  capture scroll [--up]                a long page; you pick the area and scroll",
+        "    --out FILE  --copy  --save  --edit  --thumbnail   where it goes; else as the settings say",
+        "    --plain                                           without the backdrop",
+        "    --add                                             beside the current picture",
+        "  windows [--json]                     number, app, x,y,w,h and title of each window",
+        "",
+        "Read text and QR codes, and print them.",
+        "  read [FILE | area | --rect x,y,w,h]  the current picture, a file, an area you pick, or this one",
+        "",
+        "The current picture. Places are in its pixels, from the top left.",
+        "  open FILE [--quiet] | paste [--quiet]   --quiet leaves the editor closed",
+        "  save [--out FILE] | copy | status",
+        "  crop X Y W H | crop reset | rotate left|right | resize WIDTH",
+        "  draw arrow|line|highlight|magnifier X Y X Y",
+        "  draw rect|oval|spotlight|blur|pixelate|erase X Y W H",
+        "  draw counter X Y | draw text X Y \"TEXT\"",
+        "    --color NAME|#RRGGBB  --size 1..5  --style NAME",
+        "  backdrop none|sunset|crimson|violet|green|amber|graphite|white|wallpaper [--room N] [--corners N] [--shadow]",
+        "  color X Y | undo | redo | merge | previous | next",
+        "",
+        "The app.",
+        "  show | close | settings | quit",
+        "  skill | skill install [FOLDER]       what an AI agent needs to know to use this",
+        "  help | version",
+        "",
+        "It exits with 0, 1 when something failed or was canceled, or 2 when the words were wrong.",
+    ], "\n")
+}

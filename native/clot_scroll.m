@@ -1,8 +1,8 @@
 // The scrolling capture: photographs an area again and again while what is in it scrolls, finds how far it went
 // from one photograph to the next, and lays them over one another. It scrolls by itself where macOS allows that.
-#import "stain_area.h"
-#import "stain_mac.h"
-#import "stain_out.h"
+#import "clot_area.h"
+#import "clot_mac.h"
+#import "clot_out.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
 enum { COLS = 48 };
@@ -25,7 +25,7 @@ static long g_step;                // how far the last movement was
 static int g_still;
 static CGColorSpaceRef g_space;
 
-void bs_scroll_options(uint64_t limit, uint64_t speed) {
+void bc_scroll_options(uint64_t limit, uint64_t speed) {
     g_limit = limit;
     g_speed = speed;
 }
@@ -190,13 +190,13 @@ static void end(BOOL keep) {
     g_frame = g_bar = nil;
     g_filter = nil;
     CGImageRef img = keep ? whole() : NULL;
-    if (img) bs_doc_set(img, g_scale);
+    if (img) bc_doc_set(img, g_scale);
     CGImageRelease(img);
     forget();
-    bs_push(img ? BS_CAPTURED : BS_CANCELED);
+    bc_push(img ? BC_CAPTURED : BC_CANCELED);
 }
 
-int32_t bs_scroll_done(void) {
+int32_t bc_scroll_done(void) {
     if (!g_run) return 0;
     end(YES);
     return 1;
@@ -249,7 +249,7 @@ static void seen(CGImageRef img) {
     NSString *tall = [NSString stringWithFormat:@"%.0f points so far", (double)g_tall / g_scale];
     if ((uint64_t)g_tall >= g_limit) {
         end(YES);
-        bs_toast(@"That is as long as Settings allow", nil);
+        bc_toast(@"That is as long as Settings allow", nil);
         return;
     }
     if (!g_auto) {
@@ -272,7 +272,7 @@ static void seen(CGImageRef img) {
         // Nothing moved in the last second: this is the end.
         BOOL any = g_tall > g_h;
         end(YES);
-        if (!any) bs_toast(@"Nothing scrolled there", nil);
+        if (!any) bc_toast(@"Nothing scrolled there", nil);
     } else {
         look_after(0.12);
     }
@@ -299,9 +299,9 @@ static void look(void) {
     }];
 }
 
-@interface StainScrollBar : NSPanel
+@interface ClotScrollBar : NSPanel
 @end
-@implementation StainScrollBar
+@implementation ClotScrollBar
 - (BOOL)canBecomeKeyWindow {
     return YES;
 }
@@ -340,7 +340,7 @@ static NSButton *button(NSString *title, SEL what, BOOL strong) {
 
 static void show_bar(NSScreen *screen) {
     NSRect f = screen.frame, hole = NSMakeRect(f.origin.x + g_area.origin.x, NSMaxY(f) - CGRectGetMaxY(g_area), g_area.size.width, g_area.size.height);
-    g_frame = bs_panel(NSInsetRect(hole, -3, -3));
+    g_frame = bc_panel(NSInsetRect(hole, -3, -3));
     g_frame.ignoresMouseEvents = YES;
     g_frame.hasShadow = NO;
     g_frame.contentView.wantsLayer = YES;
@@ -353,8 +353,8 @@ static void show_bar(NSScreen *screen) {
     // An area as tall as the screen leaves no room beside it. The bar is left out of the photographs anyway.
     if (y + h > NSMaxY(screen.visibleFrame)) y = hole.origin.y + 16;
     CGFloat x = MIN(MAX(NSMidX(hole) - w / 2, f.origin.x + 8), NSMaxX(f) - w - 8);
-    g_bar = [[StainScrollBar alloc] initWithContentRect:NSMakeRect(round(x), round(y), w, h) styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-    bs_dress_panel(g_bar);
+    g_bar = [[ClotScrollBar alloc] initWithContentRect:NSMakeRect(round(x), round(y), w, h) styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    bc_dress_panel(g_bar);
     NSView *v = g_bar.contentView;
     v.wantsLayer = YES;
     v.layer.backgroundColor = [NSColor colorWithSRGBRed:0.055 green:0.04 blue:0.043 alpha:0.97].CGColor;
@@ -381,7 +381,7 @@ static void show_bar(NSScreen *screen) {
     [g_bar makeKeyWindow];
 }
 
-void bs_scroll_begin(CGDirectDisplayID display, NSScreen *screen, CGRect area, BOOL up) {
+void bc_scroll_begin(CGDirectDisplayID display, NSScreen *screen, CGRect area, BOOL up) {
     if (g_run) return;
     forget();
     g_run = YES;
@@ -398,7 +398,7 @@ void bs_scroll_begin(CGDirectDisplayID display, NSScreen *screen, CGRect area, B
         (void)error;
         NSMutableArray<SCWindow *> *own = [NSMutableArray array];
         for (SCWindow *w in content.windows)
-            if (w.owningApplication.processID == getpid() && [w.title isEqualToString:kStainPanel]) [own addObject:w];
+            if (w.owningApplication.processID == getpid() && [w.title isEqualToString:kClotPanel]) [own addObject:w];
         SCDisplay *here = nil;
         for (SCDisplay *d in content.displays)
             if (d.displayID == display) here = d;

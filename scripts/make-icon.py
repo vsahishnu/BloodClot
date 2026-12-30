@@ -1,7 +1,7 @@
 # /// script
 # dependencies = ["numpy", "pillow", "scipy"]
 # ///
-"""Draws assets/AppIcon.png: a bloodstain in the corners of a viewfinder. Run with `uv run scripts/make-icon.py`.
+"""Draws assets/AppIcon.png: a bloodclot in the corners of a viewfinder. Run with `uv run scripts/make-icon.py`.
 
 Shapes are signed distances, negative inside, in the units of a 1024 pixel icon and drawn twice as large.
 """

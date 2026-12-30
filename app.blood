@@ -1,5 +1,5 @@
 /// State, and how it reacts to each message. What touches the system is left as an `Effect` for `main.blood`.
-namespace stain
+namespace clot
 
 pub const START_W: f32 = 960.0
 pub const START_H: f32 = 640.0
@@ -90,6 +90,7 @@ pub enum Change {
     ScrollLimit(i64)
     ScrollSpeed(u64)
     Addresses
+    Command
     Login
     /// Gives this backdrop to every new capture.
     Backdrop(Backdrop)
@@ -111,6 +112,10 @@ pub enum Effect {
     ScrollUp
     Delayed(u64)
     Login(bool)
+    /// Makes or removes the `bloodclot` command.
+    Link(bool)
+    /// Everything asked for before this is done, so the command gets its answer.
+    Done
     /// How much blood there is.
     Dress
     /// Brings a document back, or lets go of it.
@@ -156,6 +161,20 @@ pub struct Shelved {
     pub scale: f64
 }
 
+/// What is still to be said to the `bloodclot` command, when what it asked for is done.
+@derive(Eq, Show)
+pub struct Job {
+    /// The file to write, or empty.
+    pub out: str = ""
+    pub plain: bool = false
+    /// Waits for text that is being read.
+    pub reads: bool = false
+    /// Says where the picture went, or how large it is.
+    pub tells: bool = false
+    pub saved: bool = false
+    pub failed: str = ""
+}
+
 const SHELF: u64 = 6
 
 pub struct State {
@@ -184,8 +203,12 @@ pub struct State {
     pub at: u64 = 0
     /// What an address asked to be done with the next capture.
     pub then: Vec<Then> = []
+    /// The command that waits for its answer.
+    pub job: Option<Job> = .None
     /// The capture going on is for a picture to put on the page.
     pub adding: bool = false
+    /// The editor made way for it, and comes back afterwards.
+    pub hidden: bool = false
     /// The width typed into the panel for a new size.
     pub draft: str = ""
     /// Pixels per point of the screen the picture came from.
@@ -224,7 +247,7 @@ pub fn react(mut s: State, move msg: Msg) {
             stop_typing(mut s)
             if s.at < s.shelf.len() { s.shelf[s.at].page = s.page.clone() }
             s.page = Page.whole(1, w, h)
-            if fresh && !dressed && s.settings.backdrop != 0 {
+            if fresh && !dressed && !s.is_plain() && s.settings.backdrop != 0 {
                 s.page.backdrop = s.settings.lay()
                 // Before anything is copied or saved.
                 s.todo.push(.Marks)
@@ -242,12 +265,13 @@ pub fn react(mut s: State, move msg: Msg) {
             s.moved = false
             place(mut s)
             s.stale = true
-            if fresh && !s.then.is_empty() {
+            if !s.then.is_empty() {
                 let window = false
+                let quiet = false
                 for t in std.mem.take(mut s.then) {
-                    match t { .Copy => s.todo.push(.Copy(.None)), .Save => s.todo.push(.Save), .Thumbnail => s.todo.push(.Thumbnail), .Edit => window = true }
+                    match t { .Copy => s.todo.push(.Copy(.None)), .Save => s.todo.push(.Save), .Thumbnail => s.todo.push(.Thumbnail), .Edit => window = true, .Nowhere => quiet = true }
                 }
-                if window || s.open { show(mut s) }
+                if window || (s.open && !quiet) { show(mut s) }
                 return
             }
             if fresh {
@@ -307,7 +331,7 @@ pub fn react(mut s: State, move msg: Msg) {
         .Turn(by) => turn_to(mut s, by)
         .Order(o) => {
             if !s.settings.addresses { return }
-            s.then = o.then.clone()
+            if o.ask is .Shoot(_) | .ScrollUp | .Delayed(_) { s.then = o.then.clone() }
             match o.ask {
                 .Shoot(a) => s.todo.push(.Shoot(a))
                 .ScrollUp => s.todo.push(.ScrollUp)
@@ -323,6 +347,9 @@ pub fn react(mut s: State, move msg: Msg) {
         .Nothing => {}
     }
 }
+
+/// Whether the command asked for a picture without a backdrop.
+fn State.is_plain(s: State) -> bool { if s.job is .Some(j) { j.plain } else { false } }
 
 /// The height that goes with a new width.
 pub fn State.scaled_height(s: State, w: u64) -> u64 {
@@ -398,6 +425,7 @@ fn change(mut s: State, c: Change) {
             s.settings.backdrop_corners = b.radius.to_u64()
             s.settings.backdrop_shadow = b.shadow
         }
+        .Command => s.todo.push(.Link(!s.settings.command))
         .Login => s.todo.push(.Login(!s.login))
         .Shortcut(a, hot) => { s.settings.shortcuts[a.index()] = hot; s.todo.push(.Keys) }
     }

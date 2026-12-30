@@ -1,4 +1,4 @@
-namespace stain
+namespace clot
 
 test "a tool draws, keeps going, and Escape ends it step by step" {
     let s = ready()

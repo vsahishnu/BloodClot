@@ -1,4 +1,4 @@
-namespace stain
+namespace clot
 
 test "a large document is fitted and centered" {
     let c = Camera.fit(2000.0, 1000.0, 1000.0, 1000.0, 1.0)

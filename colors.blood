@@ -1,5 +1,5 @@
 /// Colors as designers write them, and how well letters stand out from what is behind them.
-namespace stain
+namespace clot
 
 @derive(std.Json, Copy, Eq, Show)
 pub enum ColorFormat { Hex, PlainHex, Rgb, Css, Oklch, UiColor, Android }

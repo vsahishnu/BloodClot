@@ -1,5 +1,5 @@
 /// Drawing on the picture: making marks, changing them, and writing text.
-namespace stain
+namespace clot
 
 pub fn State.marked(s: State) -> Option<Mark> {
     let .Some(i) = s.hand.mark else { return .None }

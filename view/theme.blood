@@ -1,9 +1,9 @@
 /// Blood's palette and the small parts the windows are built from. Taken over from BloodTrails.
-namespace stain
+namespace clot
 
 pub const RED: u32 = 0xdc1f3a
 pub const RED_LIGHT: u32 = 0xff7a8c
-/// Behind the windows, and what `bs_view_paint` leaves around a picture.
+/// Behind the windows, and what `bc_view_paint` leaves around a picture.
 pub const GROUND: u32 = 0x0e0c0c
 pub const WHITE: u32 = 0xffffff
 /// Text, from strongest to faintest.

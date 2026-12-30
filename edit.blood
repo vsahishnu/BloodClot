@@ -1,5 +1,5 @@
 /// Working on the picture with mouse and keys: selecting, cropping, measuring, reading colors. The way Shottr does it.
-namespace stain
+namespace clot
 
 /// A command from a key or a button.
 @derive(Copy)
@@ -455,7 +455,7 @@ pub fn edit(mut s: State, e: Edit) {
             s.hand.mark = .Some(s.page.marks.len() - 1)
         }
         .Hide => if s.hand.selected is .Some(a) { cover(mut s, a, s.looks[16]) } else { edit(mut s, .Use(.Some(.Hide))) }
-        .AddArea => { stop_typing(mut s); s.adding = true; s.open = false; s.todo.push(.AddArea) }
+        .AddArea => { stop_typing(mut s); s.adding = true; s.hidden = true; s.open = false; s.todo.push(.AddArea) }
         .AddPasted => s.todo.push(.AddPasted)
         .Bake => if !s.page.marks.is_empty() { stop_typing(mut s); s.todo.push(.Bake) }
         .Backdrops => { let on = !s.hand.laying; s.hand.rest(); s.hand.laying = on; s.stale = true }
@@ -544,7 +544,7 @@ fn corner(mut s: State, x: f64, y: f64) {
 /// How large the picture is shown, where 100 is as it was on its screen.
 pub fn State.percent(s: State) -> u64 { (s.camera.zoom * s.doc_scale / s.scale.to_f64() * 100.0 + 0.5).to_u64() }
 
-/// What floats over the page now, written as `bs_view_paint` reads it.
+/// What floats over the page now, written as `bc_view_paint` reads it.
 pub fn State.floating(s: State) -> Vec<f64> {
     let out: Vec<f64> = []
     if s.hand.selected is .Some(a) {

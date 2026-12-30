@@ -1,4 +1,4 @@
-namespace stain
+namespace clot
 
 test "settings survive being written and read" {
     let s = Settings { after: .Thumbnail, folder: "/tmp/a b", delay: 5, ..Settings {} }

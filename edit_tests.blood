@@ -1,4 +1,4 @@
-namespace stain
+namespace clot
 
 /// An editor at one pixel per point, showing a picture of 400 by 300 with its margin of 16 around it.
 fn ready() -> State {

@@ -1,5 +1,5 @@
 /// Where the editor looks: which document pixel is at the top left of the view, and how large it is.
-namespace stain
+namespace clot
 
 pub const ZOOM_MIN: f64 = 0.02
 pub const ZOOM_MAX: f64 = 64.0

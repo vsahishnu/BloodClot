@@ -1,4 +1,4 @@
-namespace stain
+namespace clot
 
 const A: Area = Area { x: 10.0, y: 20.0, w: 30.0, h: 40.0 }
 

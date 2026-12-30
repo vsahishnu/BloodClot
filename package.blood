@@ -1,15 +1,15 @@
 Package {
-    name: "stain"
-    entry: "stain.main"
+    name: "clot"
+    entry: "clot.main"
     toolchain: "0.0.23"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["bs_*"]
+        symbols: ["bc_*"]
         macos: Link {
-            c_sources: ["native/stain_mac.m", "native/stain_area.m", "native/stain_out.m", "native/stain_doc.m", "native/stain_read.m", "native/stain_scroll.m"]
+            c_sources: ["native/clot_mac.m", "native/clot_area.m", "native/clot_out.m", "native/clot_doc.m", "native/clot_read.m", "native/clot_scroll.m", "native/clot_command.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
             frameworks: ["AppKit", "CoreGraphics", "CoreText", "ImageIO", "IOSurface", "QuartzCore", "ScreenCaptureKit", "UniformTypeIdentifiers", "UserNotifications", "Vision"]
         }

@@ -1,0 +1,53 @@
+namespace clot
+
+fn said(line: str) -> str {
+    try { let _ = command_of("/work", line.split(" "))?; "" } catch { Wrong { what } => what }
+}
+
+fn shot(line: str) -> Shot {
+    try { match command_of("/work", line.split(" "))? { .Capture(s) => s, _ => Shot { app: "not a capture" } } } catch { Wrong { what } => Shot { app: what } }
+}
+
+fn mark(line: str) -> Mark {
+    try { match command_of("/work", line.split(" "))? { .Draw(m) => m, _ => Mark { kind: .Span } } } catch { Wrong { .. } => Mark { kind: .Span } }
+}
+
+test "a capture knows where it goes" {
+    let a = shot("capture full --out shots/a.png --copy")
+    assert a.act == .Full && a.out == "/work/shots/a.png" && a.then == [.Copy]
+    assert shot("capture --out /tmp/a.png").then == [.Nowhere]
+    assert shot("capture").then.is_empty()
+    assert shot("capture area --rect 10,20,300,200").rect == .Some(Area { x: 10.0, y: 20.0, w: 300.0, h: 200.0 })
+    assert shot("capture window --app Safari").app == "Safari"
+}
+
+test "wrong words are explained" {
+    assert said("capture moon").contains("not \"moon\"")
+    assert said("capture full --rect 1,2,3,4") == "--rect goes with area"
+    assert said("capture --rect 1,2,3") == "an area is x, y, width and height"
+    assert said("save --copy") == "--copy doesn't go with this command"
+    assert said("save --loud") == "there is no option --loud"
+    assert said("save --out") == "--out needs a value"
+    assert said("undo twice") == "it should be: bloodclot undo"
+    assert said("dance") == "there is no command \"dance\""
+    assert said("draw rect 1 2 x 4") == "\"x\" is not a number"
+    assert said("draw blur 1 2 3 4 --color red") == "blur has no color"
+    assert said("draw rect 1 2 3 4 --color #12345") != ""
+}
+
+test "drawings are read" {
+    let r = mark("draw rect 10 20 30 40 --color #2F8cff --size 4 --style filled")
+    assert r.kind == .Rect && r.area() == Area { x: 10.0, y: 20.0, w: 30.0, h: 40.0 }
+    assert r.color == 0x2f8cff && r.size == 4 && r.style == 2
+    let a = mark("draw arrow -5 0 100 50")
+    assert a.x0 == -5.0 && a.y1 == 50.0 && a.color == NO_COLOR && a.size == 0
+    assert mark("draw erase 1 2 3 4").style == 2
+    assert mark("draw text 5 6 -- --hi").text == "--hi"
+}
+
+test "the rest is understood" {
+    for line in ["windows --json", "read", "read area", "read a.png", "read --rect 1,2,3,4", "open a.png --quiet", "paste", "crop 1 2 3 4", "crop reset",
+        "rotate left", "resize 800", "backdrop violet --room 16 --corners 0 --shadow", "color 3 4", "previous", "quit"] {
+        assert said(line) == ""
+    }
+}

@@ -1,9 +1,9 @@
-/// `bloodstain://` addresses, with which other apps and scripts can ask for things. They follow Shottr's.
-namespace stain
+/// `bloodclot://` addresses, with which other apps and scripts can ask for things. They follow Shottr's.
+namespace clot
 
-/// What happens to a capture that was asked for this way, instead of what the settings say.
+/// What happens to a picture that was asked for this way, instead of what the settings say.
 @derive(Copy, Eq, Show)
-pub enum Then { Copy, Save, Edit, Thumbnail }
+pub enum Then { Copy, Save, Edit, Thumbnail, Nowhere }
 
 @derive(Copy, Eq, Show)
 pub enum Ask { Shoot(Act), ScrollUp, Delayed(u64), Append, Show, Settings, File }
@@ -15,7 +15,7 @@ pub struct Order {
 }
 
 pub fn order_of(address: str) -> Option<Order> {
-    let head = "bloodstain://"
+    let head = "bloodclot://"
     if !address.starts_with(head) { return .None }
     let rest = address[head.len()..address.len()].clone()
     let both = rest.split("?")

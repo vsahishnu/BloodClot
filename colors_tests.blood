@@ -1,4 +1,4 @@
-namespace stain
+namespace clot
 
 test "a color in every format" {
     let c: u32 = 0xFFC200

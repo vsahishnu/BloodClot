@@ -1,8 +1,8 @@
 /// The settings window.
-namespace stain
+namespace clot
 
 pub const PREFS_W: f32 = 600.0
-pub const PREFS_H: f32 = 640.0
+pub const PREFS_H: f32 = 680.0
 const TABS: [(Tab, str); 4] = [(.Capture, "Capturing"), (.After, "Afterwards"), (.Shortcuts, "Shortcuts"), (.General, "General")]
 
 pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
@@ -141,11 +141,13 @@ fn general(s: State, mut v: ui.View<Msg>) {
         rule(mut v, "r5")
         switch_row(mut v, "lines", "Keep line breaks in text that is read", "", c.line_breaks, .Set(.LineBreaks))
         rule(mut v, "r6")
-        switch_row(mut v, "address", "Let other apps use bloodstain:// addresses", "For scripts, Raycast and Shortcuts", c.addresses, .Set(.Addresses))
+        switch_row(mut v, "address", "Let other apps use bloodclot:// addresses", "For scripts, Raycast and Shortcuts", c.addresses, .Set(.Addresses))
         rule(mut v, "r7")
-        switch_row(mut v, "login", "Open at login", "", s.login, .Set(.Login))
+        switch_row(mut v, "command", "Let the bloodclot command control BloodClot", "For the terminal and AI agents, in ~/.local/bin", c.command, .Set(.Command))
         rule(mut v, "r8")
-        switch_row(mut v, "bar", "Show the menu bar icon", "Without it, open BloodStain again to get here", c.menu_bar, .Set(.MenuBar))
+        switch_row(mut v, "login", "Open at login", "", s.login, .Set(.Login))
+        rule(mut v, "r9")
+        switch_row(mut v, "bar", "Show the menu bar icon", "Without it, open BloodClot again to get here", c.menu_bar, .Set(.MenuBar))
     }
 }
 
@@ -165,7 +167,7 @@ fn afterwards(s: State, mut v: ui.View<Msg>) {
         switch_row(mut v, "save", "Save every capture", "", c.auto_save, .Set(.AutoSave))
         rule(mut v, "r4")
         v.row("folder", row_box()) { mut v =>
-            label(mut v, "Folder", if c.folder.is_empty() { "Pictures/BloodStain" } else { c.folder })
+            label(mut v, "Folder", if c.folder.is_empty() { "Pictures/BloodClot" } else { c.folder })
             if !c.folder.is_empty() { pill(mut v, "usual", "Reset", false, .Set(.UsualFolder)) }
             pill(mut v, "pick", "Choose…", false, .ChooseFolder)
         }

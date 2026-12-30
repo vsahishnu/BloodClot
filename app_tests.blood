@@ -1,4 +1,4 @@
-namespace stain
+namespace clot
 
 /// Without a backdrop, so that sizes are those of the picture alone.
 fn bare() -> State {

@@ -1,24 +1,24 @@
 // Reading text and QR codes.
-#import "stain_area.h"
-#import "stain_mac.h"
-#import "stain_out.h"
+#import "clot_area.h"
+#import "clot_mac.h"
+#import "clot_out.h"
 #import <Vision/Vision.h>
 
 static NSString *g_language;
 
-void bs_read_language(const uint8_t *code, size_t len) {
+void bc_read_language(const uint8_t *code, size_t len) {
     @autoreleasepool { g_language = len ? [[NSString alloc] initWithBytes:code length:len encoding:NSUTF8StringEncoding] : nil; }
 }
 
-void bs_languages(void) {
+void bc_languages(void) {
     @autoreleasepool {
         VNRecognizeTextRequest *r = [VNRecognizeTextRequest new];
-        bs_text_set(BS_TEXT_LANGUAGES, [[r supportedRecognitionLanguagesAndReturnError:nil] ?: @[] componentsJoinedByString:@"\n"]);
+        bc_text_set(BC_TEXT_LANGUAGES, [[r supportedRecognitionLanguagesAndReturnError:nil] ?: @[] componentsJoinedByString:@"\n"]);
     }
 }
 
 // macOS prepares its reading model for each app when it is first used, which takes most of a minute.
-void bs_read_warm(void) {
+void bc_read_warm(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
             CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -63,12 +63,12 @@ static NSString *in_order(NSArray<VNRecognizedTextObservation *> *all) {
     return [out componentsJoinedByString:@"\n"];
 }
 
-void bs_read_image(CGImageRef img) {
+void bc_read_image(CGImageRef img) {
     CGImageRetain(img);
     NSString *language = g_language;
     __block BOOL done = NO;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!done) bs_toast(@"Reading… The first time can take a minute", nil);
+        if (!done) bc_toast(@"Reading… The first time can take a minute", nil);
     });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
@@ -93,16 +93,29 @@ void bs_read_image(CGImageRef img) {
             CGImageRelease(img);
             dispatch_async(dispatch_get_main_queue(), ^{
                 done = YES;
-                bs_text_set(BS_TEXT_READ, [found componentsJoinedByString:@"\n"]);
-                bs_push(BS_READ);
+                bc_text_set(BC_TEXT_READ, [found componentsJoinedByString:@"\n"]);
+                bc_push(BC_READ);
             });
         }
     });
 }
 
-void bs_read_page(uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
-    CGImageRef img = bs_doc_final(w && h ? CGRectMake((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h) : CGRectNull);
+int32_t bc_read_file(const uint8_t *path, size_t len) {
+    @autoreleasepool {
+        NSString *p = len ? [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding] : nil;
+        CGImageSourceRef src = p ? CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:p], NULL) : NULL;
+        CGImageRef img = src ? CGImageSourceCreateImageAtIndex(src, 0, NULL) : NULL;
+        if (src) CFRelease(src);
+        if (!img) return 0;
+        bc_read_image(img);
+        CGImageRelease(img);
+        return 1;
+    }
+}
+
+void bc_read_page(uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
+    CGImageRef img = bc_doc_final(w && h ? CGRectMake((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h) : CGRectNull);
     if (!img) return;
-    bs_read_image(img);
+    bc_read_image(img);
     CGImageRelease(img);
 }

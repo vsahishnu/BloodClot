@@ -1,6 +1,6 @@
 // The document: its pixels, what is drawn on it, reading it, and painting it for the window and for files.
-#import "stain_area.h"
-#import "stain_mac.h"
+#import "clot_area.h"
+#import "clot_mac.h"
 #import <CoreText/CoreText.h>
 #import <IOSurface/IOSurface.h>
 #import <ImageIO/ImageIO.h>
@@ -48,14 +48,14 @@ static void show_page(CGImageRef img) {
     changed();
 }
 
-void bs_add_next(uint64_t on) { g_adding = on != 0; }
+void bc_add_next(uint64_t on) { g_adding = on != 0; }
 
-uint64_t bs_picture_size(void) {
+uint64_t bc_picture_size(void) {
     CGImageRef img = (__bridge CGImageRef)g_pictures.lastObject;
     return img ? (uint64_t)CGImageGetWidth(img) << 32 | (uint64_t)CGImageGetHeight(img) : 0;
 }
 
-uint64_t bs_pictures(void) { return g_pictures.count; }
+uint64_t bc_pictures(void) { return g_pictures.count; }
 
 static void put_aside(void) {
     if (!g_doc) return;
@@ -63,9 +63,9 @@ static void put_aside(void) {
     g_shelf[@(g_number)] = @[ g_rasters, g_pictures ?: [NSMutableArray array], @(g_scale) ];
 }
 
-uint64_t bs_doc_number(void) { return g_number; }
+uint64_t bc_doc_number(void) { return g_number; }
 
-int32_t bs_doc_recall(uint64_t number) {
+int32_t bc_doc_recall(uint64_t number) {
     NSArray *old = g_shelf[@(number)];
     if (!old) return 0;
     put_aside();
@@ -80,10 +80,10 @@ int32_t bs_doc_recall(uint64_t number) {
     return 1;
 }
 
-void bs_doc_forget(uint64_t number) { [g_shelf removeObjectForKey:@(number)]; }
+void bc_doc_forget(uint64_t number) { [g_shelf removeObjectForKey:@(number)]; }
 
 // Everything captured or opened ends up here. While something is being added, the document stays.
-void bs_doc_set(CGImageRef img, CGFloat scale) {
+void bc_doc_set(CGImageRef img, CGFloat scale) {
     if (g_adding && g_doc) {
         if (!g_pictures) g_pictures = [NSMutableArray array];
         [g_pictures addObject:(__bridge id)img];
@@ -99,15 +99,15 @@ void bs_doc_set(CGImageRef img, CGFloat scale) {
     show_page(img);
 }
 
-CGImageRef bs_doc(void) { return g_doc; }
-double bs_doc_scale(void) { return g_scale; }
+CGImageRef bc_doc(void) { return g_doc; }
+double bc_doc_scale(void) { return g_scale; }
 
-uint64_t bs_raster_size(void) {
+uint64_t bc_raster_size(void) {
     CGImageRef img = (__bridge CGImageRef)g_rasters.lastObject;
     return img ? (uint64_t)CGImageGetWidth(img) << 32 | (uint64_t)CGImageGetHeight(img) : 0;
 }
 
-int32_t bs_page(uint64_t raster, uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
+int32_t bc_page(uint64_t raster, uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
     if (raster < 1 || raster > g_rasters.count || !w || !h) return 0;
     CGImageRef img = (__bridge CGImageRef)g_rasters[raster - 1];
     CGImageRef part = CGImageCreateWithImageInRect(img, CGRectMake((CGFloat)x, (CGFloat)y, (CGFloat)w, (CGFloat)h));
@@ -135,7 +135,7 @@ static uint64_t keep(CGContextRef c) {
     return g_rasters.count;
 }
 
-uint64_t bs_turned(uint64_t clockwise) {
+uint64_t bc_turned(uint64_t clockwise) {
     CGImageRef img = g_doc;
     if (!img) return 0;
     CGFloat w = (CGFloat)CGImageGetWidth(img), h = (CGFloat)CGImageGetHeight(img);
@@ -152,7 +152,7 @@ uint64_t bs_turned(uint64_t clockwise) {
     return keep(c);
 }
 
-uint64_t bs_resized(uint64_t w, uint64_t h) {
+uint64_t bc_resized(uint64_t w, uint64_t h) {
     if (!g_doc || !w || !h || w > 32768 || h > 32768) return 0;
     CGContextRef c = canvas(w, h, g_doc);
     if (!c) return 0;
@@ -170,35 +170,35 @@ static BOOL take(CGImageSourceRef src) {
     CFRelease(src);
     if (!img) return NO;
     double dpi = [about[(id)kCGImagePropertyDPIWidth] doubleValue];
-    bs_doc_set(img, dpi >= 72 ? round(dpi / 72) : 1);
+    bc_doc_set(img, dpi >= 72 ? round(dpi / 72) : 1);
     CGImageRelease(img);
     return YES;
 }
 
-BOOL bs_doc_read(NSURL *file) { return take(CGImageSourceCreateWithURL((__bridge CFURLRef)file, NULL)); }
+BOOL bc_doc_read(NSURL *file) { return take(CGImageSourceCreateWithURL((__bridge CFURLRef)file, NULL)); }
 
-int32_t bs_doc_open(const uint8_t *path, size_t len) {
+int32_t bc_doc_open(const uint8_t *path, size_t len) {
     @autoreleasepool {
         if (!path || !len) return 0;
         NSString *p = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
-        return p.length && bs_doc_read([NSURL fileURLWithPath:p]) ? 1 : 0;
+        return p.length && bc_doc_read([NSURL fileURLWithPath:p]) ? 1 : 0;
     }
 }
 
-int32_t bs_doc_choose(void) {
+int32_t bc_doc_choose(void) {
     @autoreleasepool {
         NSOpenPanel *p = [NSOpenPanel openPanel];
         p.allowedContentTypes = @[ UTTypeImage ];
         [NSApp activateIgnoringOtherApps:YES];
-        return [p runModal] == NSModalResponseOK && p.URL && bs_doc_read(p.URL) ? 1 : 0;
+        return [p runModal] == NSModalResponseOK && p.URL && bc_doc_read(p.URL) ? 1 : 0;
     }
 }
 
-int32_t bs_doc_paste(void) {
+int32_t bc_doc_paste(void) {
     @autoreleasepool {
         NSPasteboard *b = NSPasteboard.generalPasteboard;
         NSURL *file = [b readObjectsForClasses:@[ NSURL.class ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}].firstObject;
-        if (file && bs_doc_read(file)) return 1;
+        if (file && bc_doc_read(file)) return 1;
         NSString *type = [b availableTypeFromArray:@[ NSPasteboardTypePNG, NSPasteboardTypeTIFF, @"public.jpeg", @"public.heic" ]];
         NSData *data = type ? [b dataForType:type] : nil;
         return data && take(CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL)) ? 1 : 0;
@@ -234,9 +234,9 @@ static BOOL pixels(double x, double y, double w, double h, long r[4]) {
     return r[2] > r[0] && r[3] > r[1];
 }
 
-int64_t bs_pixel(double x, double y) { return inside(x, y) ? rgb_of(at((long)x, (long)y)) : -1; }
+int64_t bc_pixel(double x, double y) { return inside(x, y) ? rgb_of(at((long)x, (long)y)) : -1; }
 
-int64_t bs_average(double x, double y, double w, double h) {
+int64_t bc_average(double x, double y, double w, double h) {
     long r[4];
     if (!pixels(x, y, w, h, r)) return -1;
     uint64_t sum[3] = {0}, n = (uint64_t)((r[2] - r[0]) * (r[3] - r[1]));
@@ -248,7 +248,7 @@ int64_t bs_average(double x, double y, double w, double h) {
     return rgb_of(mean);
 }
 
-int64_t bs_darkest(double x, double y, double reach) {
+int64_t bc_darkest(double x, double y, double reach) {
     long r[4];
     if (!inside(x, y) || !pixels(x - reach, y - reach, reach * 2, reach * 2, r)) return -1;
     const uint8_t *best = at((long)x, (long)y);
@@ -262,7 +262,7 @@ static void fill(double *out, long x0, long y0, long x1, long y1) {
     out[0] = (double)x0, out[1] = (double)y0, out[2] = (double)(x1 - x0), out[3] = (double)(y1 - y0);
 }
 
-int32_t bs_flood(double x, double y, double *out, size_t len) {
+int32_t bc_flood(double x, double y, double *out, size_t len) {
     if (len < 4 || !inside(x, y)) return 0;
     uint8_t *seen = calloc((size_t)g_w * (size_t)g_h, 1);
     size_t room = 1024, n = 0;
@@ -314,7 +314,7 @@ static BOOL plain(long fixed, long from, long to, BOOL row, const uint8_t *want)
     return YES;
 }
 
-int32_t bs_snap(double x, double y, double w, double h, uint64_t edges, double *out, size_t len) {
+int32_t bc_snap(double x, double y, double w, double h, uint64_t edges, double *out, size_t len) {
     long r[4];
     if (len < 4 || !pixels(x, y, w, h, r)) return 0;
     // Each edge moves in over what is plain, or out until it is. Two rounds, as one edge changes what the next one sees.
@@ -345,7 +345,7 @@ int32_t bs_snap(double x, double y, double w, double h, uint64_t edges, double *
     return 1;
 }
 
-int32_t bs_reach(double x, double y, uint64_t down, double tolerance, double *out, size_t len) {
+int32_t bc_reach(double x, double y, uint64_t down, double tolerance, double *out, size_t len) {
     if (len < 2 || !inside(x, y)) return 0;
     long i = (long)x, j = (long)y, a = down ? j : i, b = a, end = down ? g_h : g_w;
     const uint8_t *want = at(i, j);
@@ -355,7 +355,7 @@ int32_t bs_reach(double x, double y, uint64_t down, double tolerance, double *ou
     return 1;
 }
 
-int64_t bs_two_colors(double x, double y, double w, double h) {
+int64_t bc_two_colors(double x, double y, double w, double h) {
     long r[4];
     if (!pixels(x, y, w, h, r)) return -1;
     enum { N = 1 << 15 };
@@ -392,7 +392,7 @@ int64_t bs_two_colors(double x, double y, double w, double h) {
     return out;
 }
 
-void bs_copy_text(const uint8_t *text, size_t len) {
+void bc_copy_text(const uint8_t *text, size_t len) {
     @autoreleasepool {
         NSString *t = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
         [NSPasteboard.generalPasteboard clearContents];
@@ -402,23 +402,23 @@ void bs_copy_text(const uint8_t *text, size_t len) {
 
 #pragma mark - Painting
 
-void bs_marks(const double *marks, size_t len) { g_marks = len ? [NSData dataWithBytes:marks length:len * sizeof(double)] : nil; }
+void bc_marks(const double *marks, size_t len) { g_marks = len ? [NSData dataWithBytes:marks length:len * sizeof(double)] : nil; }
 
-void bs_marks_shown(const double *marks, size_t len) {
+void bc_marks_shown(const double *marks, size_t len) {
     NSData *now = [NSData dataWithBytes:marks length:len * sizeof(double)];
     if ([now isEqual:g_shown]) return;
     g_shown = now;
     g_version++;
 }
 
-void bs_extent(double x, double y, double w, double h) {
+void bc_extent(double x, double y, double w, double h) {
     CGRect now = CGRectMake(x, y, w, h);
     if (CGRectEqualToRect(now, g_extent)) return;
     g_extent = now;
     g_version++;
 }
 
-void bs_backdrop(uint64_t kind, double pad, double radius, uint64_t shadow) {
+void bc_backdrop(uint64_t kind, double pad, double radius, uint64_t shadow) {
     if (g_back == kind && g_back_pad == pad && g_back_radius == radius && g_back_shadow == (shadow != 0)) return;
     g_back = kind;
     g_back_pad = pad;
@@ -488,7 +488,7 @@ static NSFont *text_font(CGFloat size, int look) {
     return hand ?: [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
 }
 
-void bs_text_size(const uint8_t *text, size_t len, double size, uint64_t look, double *out, size_t n) {
+void bc_text_size(const uint8_t *text, size_t len, double size, uint64_t look, double *out, size_t n) {
     if (n < 2) return;
     @autoreleasepool {
         NSString *all = len ? [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding] : @"";
@@ -652,7 +652,7 @@ static BOOL next(const double *m, size_t n, size_t *i, Mark *out) {
     if (*i + 5 > n) return NO;
     const double *a = m + *i;
     *out = (Mark){.kind = (int)a[0], .x0 = a[1], .y0 = a[2], .x1 = a[3], .y1 = a[4]};
-    if (out->kind == BS_MARK_SELECT || out->kind == BS_MARK_HINT || out->kind == BS_MARK_KNOB) {
+    if (out->kind == BC_MARK_SELECT || out->kind == BC_MARK_HINT || out->kind == BC_MARK_KNOB) {
         *i += 5;
         return YES;
     }
@@ -769,7 +769,7 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
     CGContextSetFillColorWithColor(c, ink(m->color, 1));
     CGContextSetLineWidth(c, w);
     switch (m->kind) {
-    case BS_MARK_SPAN: {
+    case BC_MARK_SPAN: {
         BOOL down = m->x0 == m->x1;
         CGFloat cap = 5 * one;
         CGContextSetLineWidth(c, 1.5 * one);
@@ -786,20 +786,20 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         plate(c, [NSString stringWithFormat:@"%.0f", m->value], mid, one, m->color);
         break;
     }
-    case BS_MARK_GUIDE:
+    case BC_MARK_GUIDE:
         CGContextSetLineWidth(c, one);
         if (m->style == 1) segment(c, m->x0, 0, m->x0, (CGFloat)g_h);
         else segment(c, 0, m->y0, (CGFloat)g_w, m->y0);
         CGContextStrokePath(c);
         break;
-    case BS_MARK_BOX: {
+    case BC_MARK_BOX: {
         CGContextSetLineWidth(c, 1.5 * one);
         CGContextStrokeRect(c, r);
         CGFloat y = CGRectGetMaxY(r) + 14 * one;
         plate(c, [NSString stringWithFormat:@"%.0f × %.0f", m->value, m->value2], CGPointMake(CGRectGetMidX(r), y + 12 * one > (CGFloat)g_h ? CGRectGetMaxY(r) - 14 * one : y), one, m->color);
         break;
     }
-    case BS_MARK_SELECT: {
+    case BC_MARK_SELECT: {
         CGContextAddRect(c, CGRectMake(0, 0, (CGFloat)g_w, (CGFloat)g_h));
         CGContextAddRect(c, r);
         CGContextSetRGBFillColor(c, 0.02, 0, 0, 0.5);
@@ -813,14 +813,14 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         CGContextStrokeRect(c, r);
         break;
     }
-    case BS_MARK_HINT:
+    case BC_MARK_HINT:
         CGContextSetLineWidth(c, one);
         CGContextSetStrokeColorWithColor(c, red(1));
         CGContextSetFillColorWithColor(c, red(0.18));
         CGContextFillRect(c, r);
         CGContextStrokeRect(c, r);
         break;
-    case BS_MARK_KNOB: {
+    case BC_MARK_KNOB: {
         CGRect knob = CGRectMake(m->x0 - 4 * one, m->y0 - 4 * one, 8 * one, 8 * one);
         CGContextSetRGBFillColor(c, 1, 1, 1, 1);
         CGContextSetStrokeColorWithColor(c, red(1));
@@ -829,8 +829,8 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         CGContextStrokeEllipseInRect(c, knob);
         break;
     }
-    case BS_MARK_ARROW: arrow(c, m, w); break;
-    case BS_MARK_LINE: {
+    case BC_MARK_ARROW: arrow(c, m, w); break;
+    case BC_MARK_LINE: {
         CGFloat dash[] = {w * 2.4, w * 2.2};
         if (m->style == 1) CGContextSetLineDash(c, 0, dash, 2);
         else CGContextSetLineCap(c, kCGLineCapRound);
@@ -838,11 +838,11 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         CGContextStrokePath(c);
         break;
     }
-    case BS_MARK_RECT:
-    case BS_MARK_OVAL: {
+    case BC_MARK_RECT:
+    case BC_MARK_OVAL: {
         if (m->style == 3) {
             double seed = m->value2 + 1;
-            if (m->kind == BS_MARK_OVAL) {
+            if (m->kind == BC_MARK_OVAL) {
                 CGPoint p[34];
                 // A little more than once around, as the ends never meet.
                 for (int k = 0; k < 34; k++) {
@@ -860,7 +860,7 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
             break;
         }
         CGFloat round = MIN(3 * g_scale, MIN(r.size.width, r.size.height) / 2);
-        CGPathRef p = m->kind == BS_MARK_OVAL ? CGPathCreateWithEllipseInRect(r, NULL) : CGPathCreateWithRoundedRect(r, round, round, NULL);
+        CGPathRef p = m->kind == BC_MARK_OVAL ? CGPathCreateWithEllipseInRect(r, NULL) : CGPathCreateWithRoundedRect(r, round, round, NULL);
         if (m->style > 0) {
             CGContextSetFillColorWithColor(c, ink(m->color, m->style == 1 ? 0.25 : 1));
             CGContextAddPath(c, p);
@@ -873,7 +873,7 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         CGPathRelease(p);
         break;
     }
-    case BS_MARK_FREE: {
+    case BC_MARK_FREE: {
         const double *p = m->path;
         CGContextSetLineCap(c, kCGLineCapRound);
         CGContextSetLineJoin(c, kCGLineJoinRound);
@@ -885,9 +885,9 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         CGContextStrokePath(c);
         break;
     }
-    case BS_MARK_MARKER: {
+    case BC_MARK_MARKER: {
         // Ink darkens what is light. On a dark ground that would show nothing, so there it glows.
-        int64_t ground = bs_average(r.origin.x, m->y0 - w / 2, MAX(r.size.width, 1), w);
+        int64_t ground = bc_average(r.origin.x, m->y0 - w / 2, MAX(r.size.width, 1), w);
         uint8_t g[3] = {(uint8_t)(ground >> 16), (uint8_t)(ground >> 8), (uint8_t)ground};
         BOOL dim = ground >= 0 && light(g) < 100;
         CGContextSetBlendMode(c, dim ? kCGBlendModeScreen : kCGBlendModeMultiply);
@@ -897,7 +897,7 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         CGContextStrokePath(c);
         break;
     }
-    case BS_MARK_COUNTER: {
+    case BC_MARK_COUNTER: {
         CGContextSetShadowWithColor(c, CGSizeZero, 3 * g_scale, [NSColor colorWithWhite:0 alpha:0.45].CGColor);
         CGContextFillEllipseInRect(c, CGRectMake(m->x0 - w, m->y0 - w, w * 2, w * 2));
         CGContextSetShadowWithColor(c, CGSizeZero, 0, NULL);
@@ -907,7 +907,7 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         letters(c, n, font, on_top_of(m->color), CGPointMake(m->x0 - s.width / 2, m->y0 - s.height / 2));
         break;
     }
-    case BS_MARK_TEXT: {
+    case BC_MARK_TEXT: {
         uint8_t *bytes = malloc(m->len + 1);
         if (!bytes) break;
         for (size_t k = 0; k < m->len; k++) bytes[k] = (uint8_t)m->text[k];
@@ -915,7 +915,7 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         free(bytes);
         break;
     }
-    case BS_MARK_LENS: {
+    case BC_MARK_LENS: {
         CGFloat times = m->style + 2, small = w / times;
         CGRect ring = CGRectMake(m->x1 - w, m->y1 - w, w * 2, w * 2), spot = CGRectMake(m->x0 - small, m->y0 - small, small * 2, small * 2);
         CGContextSetLineWidth(c, 2 * g_scale);
@@ -943,7 +943,7 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         CGContextStrokeEllipseInRect(c, ring);
         break;
     }
-    case BS_MARK_HIDE: {
+    case BC_MARK_HIDE: {
         CGImageRef img = hidden(r, m->width, (int)m->style);
         long p[4];
         if (img && pixels(r.origin.x, r.origin.y, r.size.width, r.size.height, p)) {
@@ -952,7 +952,7 @@ static void draw_mark(CGContextRef c, const Mark *m, CGFloat one) {
         }
         break;
     }
-    case BS_MARK_PICTURE: {
+    case BC_MARK_PICTURE: {
         size_t n = (size_t)m->value;
         if (n < 1 || n > g_pictures.count) break;
         CGContextSetAlpha(c, m->style == 1 ? 0.5 : 1);
@@ -970,7 +970,7 @@ static void draw_marks(CGContextRef c, const double *all, size_t n, CGFloat one)
         Mark m;
         CGMutablePathRef lit = pass == 2 ? CGPathCreateMutable() : NULL;
         for (size_t i = 0; next(all, n, &i, &m);) {
-            int mine = m.kind == BS_MARK_HIDE ? 0 : m.kind == BS_MARK_PICTURE ? 1 : m.kind == BS_MARK_SPOT ? 2 : 3;
+            int mine = m.kind == BC_MARK_HIDE ? 0 : m.kind == BC_MARK_PICTURE ? 1 : m.kind == BC_MARK_SPOT ? 2 : 3;
             if (mine != pass) continue;
             if (pass == 2) {
                 CGFloat round = MIN(8 * g_scale, MIN(rect_of(&m).size.width, rect_of(&m).size.height) / 2);
@@ -1079,13 +1079,13 @@ static CGImageRef flattened(CGRect area, BOOL backdrop) CF_RETURNS_RETAINED {
     return img;
 }
 
-CGImageRef bs_doc_final(CGRect part) {
+CGImageRef bc_doc_final(CGRect part) {
     if (!g_doc) return NULL;
     if (!CGRectIsNull(part)) return g_marks ? flattened(part, NO) : CGImageCreateWithImageInRect(g_doc, part);
     return g_marks || g_back ? flattened(outer(), YES) : CGImageRetain(g_doc);
 }
 
-uint64_t bs_baked(void) {
+uint64_t bc_baked(void) {
     CGImageRef img = g_doc ? flattened(g_extent, NO) : NULL;
     if (!img) return 0;
     [g_rasters addObject:(__bridge id)img];
@@ -1116,15 +1116,15 @@ static CGContextRef over_memory(void *px, uint64_t w, uint64_t h, size_t row) CF
 
 static BOOL g_full;
 
-void bs_look(uint64_t full) {
+void bc_look(uint64_t full) {
     g_full = full != 0;
     g_version++;
 }
 
 static CGImageRef art(NSString *name) CF_RETURNS_RETAINED {
-    NSUInteger n = bs_text_len(BS_TEXT_RES);
+    NSUInteger n = bc_text_len(BC_TEXT_RES);
     NSMutableData *res = [NSMutableData dataWithLength:n];
-    bs_text_copy(BS_TEXT_RES, res.mutableBytes, n);
+    bc_text_copy(BC_TEXT_RES, res.mutableBytes, n);
     NSString *path = [[[NSString alloc] initWithData:res encoding:NSUTF8StringEncoding] stringByAppendingFormat:@"/art/%@.png", name];
     CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
     CGImageRef img = src ? CGImageSourceCreateImageAtIndex(src, 0, NULL) : NULL;
@@ -1181,7 +1181,7 @@ static void draw_ground(CGContextRef c, CGFloat w, CGFloat h) {
     CGContextDrawImage(c, CGRectMake(0, 0, w, h), kept);
 }
 
-uint64_t bs_view_paint(uint64_t w, uint64_t h, double zoom, double x, double y, const double *over, size_t len) {
+uint64_t bc_view_paint(uint64_t w, uint64_t h, double zoom, double x, double y, const double *over, size_t len) {
     // The page without what floats over it, so that a moving selection doesn't scale the picture again.
     static uint8_t *kept;
     static uint64_t kept_w, kept_h, kept_version;

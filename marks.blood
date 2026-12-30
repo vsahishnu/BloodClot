@@ -1,5 +1,5 @@
 /// What is drawn on the picture. All marks have the same fields, and each kind uses what it needs.
-namespace stain
+namespace clot
 
 @derive(Copy, Eq, Show)
 pub enum Kind { Span, Guide, Size, Arrow, Line, Rect, Oval, Free, Marker, Spot, Counter, Text, Lens, Hide, Picture }
@@ -216,7 +216,7 @@ pub fn Kind.number(k: Kind) -> f64 {
     }
 }
 
-/// Writes it as `bs_marks` reads it. Text goes as bytes; `caret` shows one behind that many of them.
+/// Writes it as `bc_marks` reads it. Text goes as bytes; `caret` shows one behind that many of them.
 pub fn Mark.write(m: Mark, caret: i64, mut out: Vec<f64>) {
     let width = match m.kind { .Text => m.letters(), .Counter | .Lens => m.round(), _ => m.stroke() }
     for n in [m.kind.number(), m.x0, m.y0, m.x1, m.y1, m.color.to_f64(), width, m.style.to_f64(), m.value, m.value2, caret.to_f64(), m.path.len().to_f64()] { out.push(n) }

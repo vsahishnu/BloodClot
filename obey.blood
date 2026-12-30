@@ -1,0 +1,260 @@
+/// Both ends of the `bloodclot` command: what the app does when it is asked, and the terminal side.
+namespace clot
+
+pub const BUSY: str = "Another capture is going on"
+
+/// Whether macOS lets the app record the screen. If not it asks, and a waiting command is told.
+pub fn may_capture(mut s: State) -> bool needs { Mac } {
+    if Mac.screen_access() == 1 { return true }
+    s.then = []
+    fail_job(mut s, "BloodClot isn't allowed to record the screen yet. Allow it in System Settings > Privacy & Security > Screen Recording.")
+    Mac.screen_ask()
+    false
+}
+
+pub fn answer(mut s: State, ok: bool, text: str) needs { Mac } {
+    s.job = .None
+    Mac.answer(if ok { 0 } else { 1 }, text)
+}
+
+/// Tells a waiting command what went wrong.
+pub fn fail_job(mut s: State, why: str) needs { Mac } { if s.job is .Some(_) { answer(mut s, false, why) } }
+
+pub fn save(mut s: State) -> bool needs { Mac } {
+    let ok = Mac.save(s.settings.folder) == 1
+    if s.job.clone() is .Some(j) {
+        j.saved = ok
+        if !ok { j.failed = "The picture couldn't be saved. Check the folder in the settings." }
+        s.job = .Some(j)
+    }
+    ok
+}
+
+/// Everything the command asked for has happened: writes its file, and answers.
+pub fn finish(mut s: State) needs { Mac } {
+    let .Some(j) = s.job.clone() else { return }
+    // What a command draws isn't left selected.
+    s.hand.mark = .None
+    show_marks(s)
+    s.stale = true
+    if !j.failed.is_empty() { answer(mut s, false, j.failed); return }
+    if !j.out.is_empty() && Mac.save_to(j.out) == 0 { answer(mut s, false, "${j.out} couldn't be written"); return }
+    let lines: Vec<str> = []
+    if !j.out.is_empty() { lines.push(j.out.clone()) }
+    if j.saved { lines.push(mac_text(TEXT_SAVED)) }
+    if j.tells && lines.is_empty() { lines.push(size_of(s)) }
+    answer(mut s, true, std.text.join(lines, "\n"))
+}
+
+/// The size of what would be saved.
+fn size_of(s: State) -> str {
+    let a = s.page.outer(s.doc_scale)
+    "${a.w.to_u64()}x${a.h.to_u64()}"
+}
+
+/// Does what a command asks. Returns whether the app should quit.
+pub fn obey(mut s: State, text: str) -> bool needs { Mac } {
+    let words = text.split("\u{1f}")
+    let args: Vec<str> = []
+    for i in 1..words.len() { args.push(words[i].clone()) }
+    if !s.settings.command { answer(mut s, false, "The bloodclot command is switched off. Switch it on in BloodClot > Settings > General."); return false }
+    let c = try { command_of(words[0], args)? } catch { Wrong { what } => { answer(mut s, false, what); return false } }
+    let needs_picture = c is .ReadPicture | .Save(_) | .Copy | .Crop(_) | .Uncrop | .Rotate { .. } | .Resize(_) | .Lay(_) | .Draw(_) | .Undo | .Redo | .Merge | .Color { .. }
+    if needs_picture && !s.has_doc() { answer(mut s, false, "There is no picture yet. Capture or open one first."); return false }
+    if needs_picture { stop_typing(mut s) }
+    s.job = .Some(Job {})
+    match move c {
+        .Capture(shot) => { capture(mut s, shot); return false }
+        .Windows { json } => {
+            if may_capture(mut s) { Mac.windows(if json { 1 } else { 0 }); answer(mut s, true, mac_text(TEXT_WINDOWS)) }
+            return false
+        }
+        .ReadPicture => { s.job = .Some(Job { reads: true }); show_marks(s); Mac.read_page(0, 0, 0, 0); return false }
+        .ReadFile(path) => {
+            s.job = .Some(Job { reads: true })
+            if Mac.read_file(path) == 0 { answer(mut s, false, "$path couldn't be opened") }
+            return false
+        }
+        .ReadArea(a) => { s.job = .Some(Job { reads: true }); shoot_at(mut s, a, true); return false }
+        .ReadPicked => {
+            s.job = .Some(Job { reads: true })
+            if may_capture(mut s) && Mac.shoot(Act.Read.index() + 1) == 0 { fail_job(mut s, BUSY) }
+            return false
+        }
+        .Open { path, quiet } => {
+            s.job = .Some(Job { tells: true })
+            if Mac.doc_open(path) == 0 { answer(mut s, false, "$path couldn't be opened"); return false }
+            s.then = [if quiet { .Nowhere } else { .Edit }]
+            opened(mut s, false)
+        }
+        .Paste { quiet } => {
+            s.job = .Some(Job { tells: true })
+            if Mac.doc_paste() == 0 { answer(mut s, false, "There is no picture on the clipboard"); return false }
+            s.then = [if quiet { .Nowhere } else { .Edit }]
+            opened(mut s, false)
+        }
+        .Save(out) => {
+            if out.is_empty() { let _ = save(mut s) } else { s.job = .Some(Job { out }) }
+        }
+        .Copy => if Mac.copy(0, 0, 0, 0) == 0 { answer(mut s, false, "The picture couldn't be copied"); return false }
+        .Status => { answer(mut s, true, status(s)); return false }
+        .Show => react(mut s, .Show)
+        .Close => react(mut s, .Close)
+        .Settings => react(mut s, .ShowSettings)
+        .Quit => { answer(mut s, true, ""); return true }
+        .Crop(a) => {
+            let w = s.page.crop.w
+            let h = s.page.crop.h
+            let to = Area.between(a.x, a.y, a.x + a.w, a.y + a.h, false, w, h)
+            if to.w < 1.0 || to.h < 1.0 { answer(mut s, false, "That is outside of the picture, which is ${w.to_u64()}x${h.to_u64()}"); return false }
+            tells(mut s)
+            s.hand.selected = .Some(to)
+            edit(mut s, .Crop)
+        }
+        .Uncrop => { tells(mut s); edit(mut s, .Uncrop) }
+        .Rotate { clockwise } => { tells(mut s); edit(mut s, .Turn(clockwise)) }
+        .Resize(w) => { tells(mut s); edit(mut s, .Resize { w, h: s.scaled_height(w) }) }
+        .Lay(b) => { tells(mut s); edit(mut s, .Lay(b)) }
+        .Draw(m) => draw_asked(mut s, m)
+        .Undo => if s.past.is_empty() { answer(mut s, false, "There is nothing to undo"); return false } else { edit(mut s, .Undo) }
+        .Redo => if s.undone.is_empty() { answer(mut s, false, "There is nothing to redo"); return false } else { edit(mut s, .Redo) }
+        .Merge => { tells(mut s); edit(mut s, .Bake) }
+        .Color { x, y } => {
+            let c = Mac.pixel(x, y)
+            if c < 0 { answer(mut s, false, "That is outside of the picture") } else { answer(mut s, true, color_text(c.to_u32(), .Hex)) }
+            return false
+        }
+        .Turn(by) => {
+            let to = s.at.to_i64() + by
+            if to < 0 || to >= s.shelf.len().to_i64() { answer(mut s, false, "There is no other picture there"); return false }
+            tells(mut s)
+            let was = s.open
+            react(mut s, .Turn(by))
+            s.open = was
+        }
+    }
+    s.todo.push(.Done)
+    false
+}
+
+fn tells(mut s: State) { s.job = .Some(Job { tells: true }) }
+
+fn shoot_at(mut s: State, a: Area, read: bool) needs { Mac } {
+    if !may_capture(mut s) { return }
+    let r = Mac.shoot_rect(a.x, a.y, a.w, a.h, if read { 1 } else { 0 })
+    if r == 1 { return }
+    s.then = []
+    fail_job(mut s, if r == 0 { BUSY } else { "There is no screen at that place" })
+}
+
+fn capture(mut s: State, c: Shot) needs { Mac } {
+    s.job = .Some(Job { out: c.out.clone(), plain: c.plain, tells: true })
+    if c.add {
+        if !s.has_doc() { answer(mut s, false, "There is no picture to add to"); return }
+        s.adding = true
+        s.hidden = s.open
+        s.open = false
+        Mac.add_next(1)
+    } else { s.then = c.then.clone() }
+    if c.rect is .Some(a) { shoot_at(mut s, a, false) }
+    else if c.window > 0 || !c.app.is_empty() {
+        if may_capture(mut s) {
+            let id = if c.window > 0 { c.window } else { Mac.window_of(c.app) }
+            if id == 0 { s.then = []; answer(mut s, false, "${c.app} has no window on this desktop. See: bloodclot windows") }
+            else if Mac.shoot_window(id) == 0 { s.then = []; fail_job(mut s, BUSY) }
+        }
+    } else if c.up { s.todo.push(.ScrollUp) }
+    else if c.delay > 0 { s.todo.push(.Delayed(c.delay)) }
+    else { s.todo.push(.Shoot(c.act)) }
+    // It didn't begin, so nothing will come to be added.
+    if c.add && s.job is .None { stop_adding(mut s) }
+}
+
+fn draw_asked(mut s: State, asked: Mark) {
+    let m = asked.clone()
+    if m.size == 0 { m.size = s.settings.weight }
+    if m.color == NO_COLOR { m.color = if m.kind is .Marker { s.settings.marker } else { s.settings.ink } }
+    match m.kind {
+        .Spot => m.value = s.dark
+        .Counter => {
+            for o in s.page.marks { if o.kind is .Counter { m.value = std.num.max(m.value, o.value) } }
+            m.value += 1.0
+        }
+        .Arrow | .Rect | .Oval => m.value2 = s.page.marks.len().to_f64() * 13.0
+        _ => {}
+    }
+    s.hand.rest()
+    let text = m.kind is .Text
+    commit(mut s, m)
+    s.hand.mark = .Some(s.page.marks.len() - 1)
+    if text { s.todo.push(.MeasureText) }
+}
+
+fn status(s: State) -> str needs { Mac } {
+    let there = s.has_doc()
+    let report = Report {
+        version: mac_text(TEXT_VERSION), picture: there
+        width: if there { s.page.crop.w.to_u64() } else { 0 }, height: if there { s.page.crop.h.to_u64() } else { 0 }
+        scale: s.doc_scale, drawings: s.page.marks.len(), backdrop: backdrop_name(s.page.backdrop.kind), editor_open: s.open
+    }
+    let text = std.json.encode(report)
+    try { std.json.format_pretty(text)? } catch { std.json.Bad { .. } => text }
+}
+
+/// The words given in a terminal, or nothing when this is the app being opened.
+pub fn called() -> Option<Vec<str>> needs { std.sys.Env } {
+    let args = std.os.args()
+    if !args.is_empty() { return .Some(args) }
+    let name = if std.sys.Env.arg0_bytes() is .Some(b) { std.text.from_utf8_lossy(b) } else { "" }
+    if name.ends_with("bloodclot") { .Some([]) } else { .None }
+}
+
+/// The terminal side. Returns the exit status.
+pub fn terminal(args: Vec<str>) -> u8 needs { Mac, std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    Mac.locate()
+    let first = if args.is_empty() { "help" } else { args[0].clone() }
+    match first {
+        "help" | "--help" | "-h" => { say_out(help_text()); return 0 }
+        "version" | "--version" | "-v" => { say_out(mac_text(TEXT_VERSION)); return 0 }
+        "skill" => return skill(args)
+        _ => {}
+    }
+    try { let _ = command_of("/", args)? } catch {
+        Wrong { what } => { std.sys.Stdio.eprintln("bloodclot: $what\nSee: bloodclot help"); return 2 }
+    }
+    let home = std.sys.Env.var("BLOODCLOT_HOME") ?? ""
+    let start = home.is_empty() && !first.eq("quit")
+    let r = Mac.call(home, std.text.join(args, "\u{1f}"), if start { 1 } else { 0 })
+    if r == -1 && first.eq("quit") { return 0 }
+    if r < 0 { std.sys.Stdio.eprintln(if r == -1 { "bloodclot: BloodClot isn't running, and couldn't be started" } else { "bloodclot: BloodClot ended before it answered" }); return 1 }
+    let text = mac_text(TEXT_REPLY)
+    if r == 0 { if !text.is_empty() { say_out(text) } } else { std.sys.Stdio.eprintln("bloodclot: $text") }
+    r.to_u8()
+}
+
+fn say_out(text: str) needs { std.sys.Stdio } {
+    // A reader that is gone, as after `| head`, is no failure.
+    let done = try std.sys.Stdio.write_out(std.bytes.of_str("$text\n"))
+    let _ = done.is_ok()
+}
+
+/// Prints the skill, or puts it where agents look for skills.
+fn skill(args: Vec<str>) -> u8 needs { Mac, std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    try {
+        let text = std.sys.Fs.read(mac_text(TEXT_SKILL))?
+        if args.len() == 1 { say_out(std.text.from_utf8_lossy(text).trim()); return 0 }
+        if !args[1].eq("install") || args.len() > 3 { std.sys.Stdio.eprintln("bloodclot: it should be: bloodclot skill [install [FOLDER]]"); return 2 }
+        let home = std.sys.Env.var("HOME") ?? ""
+        let folders: Vec<str> = []
+        if args.len() == 3 { folders.push(args[2].clone()) } else {
+            folders.push("$home/.agents/skills")
+            for name in [".claude", ".empryo", ".codex"] { if std.sys.Fs.exists("$home/$name")? { folders.push("$home/$name/skills") } }
+        }
+        for f in folders {
+            std.sys.Fs.make_dir_all("$f/bloodclot")?
+            std.sys.Fs.write("$f/bloodclot/SKILL.md", text)?
+            say_out("$f/bloodclot/SKILL.md")
+        }
+        0
+    } catch { e => { std.sys.Stdio.eprintln("bloodclot: the skill couldn't be read or written: $e"); 1 } }
+}
