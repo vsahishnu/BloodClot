@@ -6,8 +6,8 @@
 #   scripts/package-mac.sh --zip        also pack it for a release, with its checksum
 #
 # Signs with the certificate "BloodStain" (scripts/make-cert.sh), or the one named in SIGN_ID. Without
-# one the signature is ad hoc, and macOS forgets the app's permissions each time it is rebuilt.
-# VERSION defaults to 0.1.0.
+# one only a plain build works, signed ad hoc: installed over a signed app, it would lose its permissions.
+# VERSION defaults to 0.1.1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 install=0
@@ -20,8 +20,15 @@ for arg in "$@"; do
   esac
 done
 
+# By fingerprint: a self-signed certificate isn't "valid" to find-identity -v, and names can repeat.
+id="$(security find-identity -p codesigning | grep "\"${SIGN_ID:-BloodStain}\"" | head -1 | awk '{print $2}' || true)"
+if [ -z "$id" ] && [ "$((install + zip))" -gt 0 ]; then
+  echo "No certificate called ${SIGN_ID:-BloodStain}. Run scripts/make-cert.sh once, then try again." >&2
+  exit 1
+fi
+
 blood="$(command -v blood || echo "$HOME/.blood/bin/blood")"
-version="${VERSION:-0.1.0}"
+version="${VERSION:-0.1.1}"
 app="target/BloodStain.app"
 mkdir -p target
 "$blood" build stain.main -o target/stain
@@ -71,8 +78,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint -s "$app/Contents/Info.plist"
 
-# By fingerprint: a self-signed certificate isn't "valid" to find-identity -v, and names can repeat.
-id="$(security find-identity -p codesigning | grep "\"${SIGN_ID:-BloodStain}\"" | head -1 | awk '{print $2}' || true)"
 if [ -n "$id" ]; then
   codesign --force --sign "$id" "$app"
 else
