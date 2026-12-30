@@ -97,6 +97,11 @@ pub struct Settings {
     pub line_breaks: bool = true
     /// Pixels, and 0 to 2.
     pub scroll_limit: u64 = 20000
+    /// The backdrop every new capture gets, as `Backdrop` has it.
+    pub backdrop: u64 = 2
+    pub backdrop_room: u64 = 8
+    pub backdrop_corners: u64 = 8
+    pub backdrop_shadow: bool = false
     pub scroll_speed: u64 = 1
     pub file_name: str = "BloodStain {date} at {time}"
     /// Whether `bloodstain://` addresses are obeyed.
@@ -120,6 +125,9 @@ pub fn default_shortcuts() -> Vec<Hot> {
 pub fn settings_of(text: str) -> Settings fails { std.json.Bad } {
     let s: Settings = std.json.decode<Settings>(text)?
     if s.delay > 60 { s.delay = 60 }
+    s.backdrop = std.num.min(s.backdrop, 8)
+    s.backdrop_room = std.num.min(s.backdrop_room, 200)
+    s.backdrop_corners = std.num.min(s.backdrop_corners, 80)
     s.scroll_limit = std.num.clamp(s.scroll_limit, 5000, 200000)
     s.scroll_speed = std.num.min(s.scroll_speed, 2)
     let all = default_shortcuts()

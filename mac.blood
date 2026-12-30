@@ -14,6 +14,7 @@ pub extern service Mac {
     fn screen_ask() = "bs_screen_ask"
     fn shoot_options(pointer: u64, window: u64, system: u64, lens: u64, delay: u64) = "bs_shoot_options"
     fn shoot(kind: u64) -> i32 = "bs_shoot"
+    fn shot_dressed() -> i32 = "bs_shot_dressed"
     fn area_delay() -> f64 = "bs_area_delay"
     fn area_drive(x: f64, y: f64, w: f64, h: f64) = "bs_area_drive"
     fn area_key(code: u64) = "bs_area_key"

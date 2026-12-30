@@ -479,7 +479,7 @@ static void thumb_timer(void) {
 
 void bs_thumb(uint64_t stay) {
     @autoreleasepool {
-        CGImageRef doc = bs_doc();
+        CGImageRef doc = bs_doc_final(CGRectNull);
         if (!doc) return;
         [g_thumb orderOut:nil];
         CGFloat w = (CGFloat)CGImageGetWidth(doc), h = (CGFloat)CGImageGetHeight(doc), k = MIN(MIN(240 / w, 180 / h), 1);
@@ -487,6 +487,7 @@ void bs_thumb(uint64_t stay) {
         NSRect room = bs_mouse_screen().visibleFrame;
         NSPanel *p = bs_panel(NSMakeRect(NSMaxX(room) - size.width - 20, NSMinY(room) + 20, size.width, size.height));
         p.contentView = [[StainThumb alloc] initWithFrame:(NSRect){NSZeroPoint, size} image:doc stay:stay != 0];
+        CGImageRelease(doc);
         [p orderFrontRegardless];
         g_thumb = p;
         g_thumb_round++;

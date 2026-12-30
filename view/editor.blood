@@ -416,7 +416,7 @@ fn draw_look(s: State, k: Kind, mut v: ui.View<Msg>) {
 }
 
 /// The first color of each gradient `bs_backdrop` knows.
-const BACKDROPS: [u32; 7] = [0xff512f, 0x8e0e00, 0x4776e6, 0x11998e, 0xf7971e, 0x232526, 0xffffff]
+const BACKDROPS: [u32; 7] = [0xff512f, 0xb01530, 0x4776e6, 0x11998e, 0xf7971e, 0x232526, 0xffffff]
 
 fn draw_backdrops(s: State, mut v: ui.View<Msg>) {
     let b = s.page.backdrop
@@ -431,11 +431,15 @@ fn draw_backdrops(s: State, mut v: ui.View<Msg>) {
         pill(mut v, "paper", "Wallpaper", b.kind == 8, .Edit(.Lay(Backdrop { kind: 8, ..b })))
         gap(mut v, "g")
         v.text("p", "Room ${round(b.pad)}", small)
-        pill(mut v, "p-", "−", false, .Edit(.Lay(Backdrop { pad: std.num.max(b.pad - 8.0, 0.0), ..b })))
-        pill(mut v, "p+", "+", false, .Edit(.Lay(Backdrop { pad: std.num.min(b.pad + 8.0, 200.0), ..b })))
+        pill(mut v, "p-", "−", false, .Edit(.Lay(Backdrop { pad: std.num.max(b.pad - 4.0, 0.0), ..b })))
+        pill(mut v, "p+", "+", false, .Edit(.Lay(Backdrop { pad: std.num.min(b.pad + 4.0, 200.0), ..b })))
         v.text("r", "Corners ${round(b.radius)}", small)
         pill(mut v, "r-", "−", false, .Edit(.Lay(Backdrop { radius: std.num.max(b.radius - 4.0, 0.0), ..b })))
         pill(mut v, "r+", "+", false, .Edit(.Lay(Backdrop { radius: std.num.min(b.radius + 4.0, 80.0), ..b })))
         pill(mut v, "sh", "Shadow", b.shadow, .Edit(.Lay(Backdrop { shadow: !b.shadow, ..b })))
+        if b != s.settings.lay() {
+            pill(mut v, "keep", "Use for all", false, .Set(.Backdrop(b)))
+            tip(mut v, "Use for all\nEvery new capture starts with this backdrop.")
+        }
     }
 }

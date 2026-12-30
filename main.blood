@@ -197,7 +197,11 @@ fn perform(mut r: ui.app.Runner<Win, Msg>, mut s: State, h: Host, e: Effect) nee
             if done != 0 { Mac.say(if done == 1 { "Saved to ${mac_text(TEXT_SAVED)}" } else { "The picture couldn't be saved there" }) }
         }
         .Thumbnail => Mac.thumb(flag(s.settings.thumbnail_stays))
-        .Fit => Mac.fit_window(s.margin() * 2.0, BAR.to_f64() + s.margin() * 2.0)
+        .Fit => {
+            let all = s.page.outer(s.doc_scale)
+            let c = s.page.crop
+            Mac.fit_window((all.w - c.w) / s.doc_scale + s.margin() * 2.0, (all.h - c.h) / s.doc_scale + BAR.to_f64() + s.margin() * 2.0)
+        }
         .Front => Mac.front(EDITOR)
         .FrontSettings => Mac.front(PREFS)
         .ChooseFolder => Mac.choose_folder()
@@ -270,7 +274,7 @@ fn opened(mut s: State, fresh: bool) needs { Mac } {
     let size = Mac.raster_size()
     Mac.marks([])
     Mac.marks_shown([])
-    react(mut s, .Opened { w: size >> 32, h: size & 0xffff_ffff, scale: Mac.doc_scale(), fresh, number: Mac.doc_number() })
+    react(mut s, .Opened { w: size >> 32, h: size & 0xffff_ffff, scale: Mac.doc_scale(), fresh, number: Mac.doc_number(), dressed: Mac.shot_dressed() == 1 })
 }
 
 fn area_of(r: [f64]) -> Area { Area { x: r[0], y: r[1], w: r[2], h: r[3] } }

@@ -26,6 +26,9 @@ static NSTimer *g_count;
 // What an area is chosen for: BS_AREA, BS_TEXT_AREA, BS_SCROLL or BS_SCROLL_UP.
 static uint64_t g_goal = BS_AREA;
 static NSString *g_app;
+static BOOL g_dressed;
+
+int32_t bs_shot_dressed(void) { return g_dressed ? 1 : 0; }
 
 NSString *bs_shot_app(void) { return g_app; }
 
@@ -178,6 +181,7 @@ static void shoot_window(CGWindowID id, SCShareableContent *content) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (round == g_round && g_busy) {
                 CGImageRef out = img ? dressed(img, scale, CGPointMake(CGRectGetMidX(win.frame), CGRectGetMidY(win.frame))) : NULL;
+                g_dressed = g_window != 1;
                 if (out) bs_doc_set(out, scale);
                 CGImageRelease(out);
                 finish(out ? BS_CAPTURED : BS_FAILED);
@@ -678,6 +682,7 @@ int32_t bs_shoot(uint64_t kind) {
         if (front.processIdentifier != getpid()) g_app = front.localizedName;
         g_goal = kind == BS_TEXT_AREA || kind == BS_SCROLL || kind == BS_SCROLL_UP ? kind : BS_AREA;
         g_busy = YES;
+        g_dressed = NO;
         g_delay = 0;
         g_began = CACurrentMediaTime();
         g_round++;

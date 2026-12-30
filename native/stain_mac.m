@@ -142,6 +142,59 @@ static void watch_events(void) {
     }];
 }
 
+// The app's icon as a menu bar mark: a stain in the corners of a viewfinder. Solid, the stain is cut out of a plate.
+static NSImage *tray_mark(BOOL solid) {
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:YES drawingHandler:^BOOL(NSRect r) {
+        (void)r;
+        CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+        const CGFloat low = 1.4, high = 16.6, bend = 3.6, side = 5.6;
+        if (solid) {
+            CGPathRef plate = CGPathCreateWithRoundedRect(CGRectMake(0.8, 0.8, 16.4, 16.4), 4.2, 4.2, NULL);
+            CGContextAddPath(c, plate);
+            CGPathRelease(plate);
+            CGContextFillPath(c);
+            CGContextSetBlendMode(c, kCGBlendModeClear);
+        } else {
+            CGContextSetLineCap(c, kCGLineCapRound);
+            CGContextSetLineWidth(c, 1.35);
+            for (int k = 0; k < 4; k++) {
+                CGFloat x = k & 1 ? high : low, y = k & 2 ? high : low, dx = k & 1 ? -1 : 1, dy = k & 2 ? -1 : 1;
+                CGContextMoveToPoint(c, x, y + dy * (side - 0.9));
+                CGContextAddArcToPoint(c, x, y, x + dx * side, y, bend);
+                CGContextAddLineToPoint(c, x + dx * (side - 0.9), y);
+            }
+            CGContextStrokePath(c);
+        }
+        // A pool with what splashed out of it: angle, length and width. The longest runs down.
+        static const CGFloat arms[][3] = {{-98, 1.9, 0.24}, {-40, 1.5, 0.26}, {12, 1.7, 0.24}, {90, 2.7, 0.27}, {170, 1.7, 0.25}, {224, 1.3, 0.24}};
+        const CGFloat x = 9, y = 8.5;
+        CGMutablePathRef stain = CGPathCreateMutable();
+        for (int d = 0; d < 360; d += 3) {
+            CGFloat reach = 3.1;
+            for (int k = 0; k < 6; k++) {
+                CGFloat off = remainder((d - arms[k][0]) * M_PI / 180, 2 * M_PI) / arms[k][2];
+                reach += arms[k][1] * exp(-off * off);
+            }
+            CGPoint p = {x + cos(d * M_PI / 180) * reach, y + sin(d * M_PI / 180) * reach};
+            if (d) CGPathAddLineToPoint(stain, NULL, p.x, p.y);
+            else CGPathMoveToPoint(stain, NULL, p.x, p.y);
+        }
+        CGPathCloseSubpath(stain);
+        CGContextAddPath(c, stain);
+        CGContextFillPath(c);
+        CGPathRelease(stain);
+        for (int k = 0; k < 6; k++) {
+            CGFloat a = arms[k][0] * M_PI / 180, far = 3.1 + arms[k][1], s = k == 3 ? 1.15 : 0.95;
+            CGContextFillEllipseInRect(c, CGRectMake(x + cos(a) * far - s, y + sin(a) * far - s, s * 2, s * 2));
+        }
+        CGContextFillEllipseInRect(c, CGRectMake(12.4, 11.9, 1.5, 1.5));
+        return YES;
+    }];
+    img.template = YES;
+    img.accessibilityDescription = kTitle;
+    return img;
+}
+
 int32_t bs_open(void) {
     @autoreleasepool {
         if (g_tray) return g_pipe[0];
@@ -174,10 +227,7 @@ int32_t bs_open(void) {
         [g_tray.menu addItem:NSMenuItem.separatorItem];
         item(@"Quit BloodStain", BS_QUIT);
         g_tray.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-        // BloodTrails is the plain drop.
-        NSImage *img = [NSImage imageWithSystemSymbolName:@"drop.halffull" accessibilityDescription:kTitle];
-        img.template = YES;
-        g_tray.item.button.image = img;
+        g_tray.item.button.image = tray_mark(NO);
         g_tray.item.button.imagePosition = NSImageLeading;
         g_tray.item.button.toolTip = kTitle;
         g_tray.item.menu = g_tray.menu;
@@ -201,13 +251,11 @@ void bs_tray_key(uint64_t kind, const uint8_t *text, size_t len) {
     }
 }
 
-// A filled drop for a moment, for something copied or saved.
+// The solid mark for a moment, for something copied or saved.
 void bs_tray_blink(void) {
     NSStatusBarButton *b = g_tray.item.button;
-    NSImage *img = [NSImage imageWithSystemSymbolName:@"drop.fill" accessibilityDescription:kTitle], *old = [NSImage imageWithSystemSymbolName:@"drop.halffull" accessibilityDescription:kTitle];
-    img.template = old.template = YES;
-    b.image = img;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ b.image = old; });
+    b.image = tray_mark(YES);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ b.image = tray_mark(NO); });
 }
 
 int32_t bs_next(void) {

@@ -70,6 +70,8 @@ void bs_scroll_options(uint64_t limit, uint64_t speed);
 // Starts a capture, BS_AREA to BS_TEXT_AREA or BS_SCROLL_UP. A scrolling one ends when it is asked for again. Ends with BS_CAPTURED, BS_CANCELED, BS_FAILED or BS_NO_AREA.
 // Returns 0 when one is already going on; asking for the delayed one again cancels it.
 int32_t bs_shoot(uint64_t kind);
+// 1 when the last capture is a window with a background of its own.
+int32_t bs_shot_dressed(void);
 // Milliseconds from the last area or window capture until the frozen screens were up; 0 before that.
 double bs_area_delay(void);
 // Drags as a user would, in points from the top left of the main screen. For checks.
@@ -200,7 +202,7 @@ void bs_pinch(double *out, size_t len);
 
 // Brings the window with this title in front of the other apps.
 void bs_front(const uint8_t *title, size_t len);
-// Makes the editor as large as the picture and what is around it need, within the screen the pointer is on.
+// Makes the editor as large as the page and what is around it need, within the screen the pointer is on.
 void bs_fit_window(double extra_w, double extra_h);
 // Dragging from here, in points from the top left of the editor, takes the picture out as a file.
 void bs_drag_zone(double x, double y, double w, double h);

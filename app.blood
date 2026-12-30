@@ -15,8 +15,8 @@ pub enum Msg {
     Pan { dx: f32, dy: f32 }
     /// Zooms by a factor around a point of the view.
     Zoom { by: f64, x: f64, y: f64 }
-    /// A captured or opened picture has become the document.
-    Opened { w: u64, h: u64, scale: f64, fresh: bool, number: u64 = 0 }
+    /// A captured or opened picture has become the document. `dressed` is a window that brought its own background.
+    Opened { w: u64, h: u64, scale: f64, fresh: bool, number: u64 = 0, dressed: bool = false }
     /// The mouse on the picture, in points of the view.
     Down { button: ui.Button, clicks: u32, x: f32, y: f32, mods: ui.Mods }
     Move { x: f32, y: f32, mods: ui.Mods }
@@ -91,6 +91,8 @@ pub enum Change {
     ScrollSpeed(u64)
     Addresses
     Login
+    /// Gives this backdrop to every new capture.
+    Backdrop(Backdrop)
     Shortcut(Act, Hot)
 }
 
@@ -218,10 +220,15 @@ pub fn react(mut s: State, move msg: Msg) {
         }
         .Pan { dx, dy } => look(mut s, s.camera.panned(dx.to_f64() * k, dy.to_f64() * k))
         .Zoom { by, x, y } => look(mut s, s.camera.zoomed(by, x * k, y * k))
-        .Opened { w, h, scale, fresh, number } => {
+        .Opened { w, h, scale, fresh, number, dressed } => {
             stop_typing(mut s)
             if s.at < s.shelf.len() { s.shelf[s.at].page = s.page.clone() }
             s.page = Page.whole(1, w, h)
+            if fresh && !dressed && s.settings.backdrop != 0 {
+                s.page.backdrop = s.settings.lay()
+                // Before anything is copied or saved.
+                s.todo.push(.Marks)
+            }
             s.past = []
             s.undone = []
             s.hand = Hand {}
@@ -385,6 +392,12 @@ fn change(mut s: State, c: Change) {
         .ScrollLimit(by) => s.settings.scroll_limit = std.num.clamp(s.settings.scroll_limit.to_i64() + by, 5000, 200000).to_u64()
         .ScrollSpeed(n) => s.settings.scroll_speed = std.num.min(n, 2)
         .Addresses => s.settings.addresses = !s.settings.addresses
+        .Backdrop(b) => {
+            s.settings.backdrop = b.kind
+            s.settings.backdrop_room = b.pad.to_u64()
+            s.settings.backdrop_corners = b.radius.to_u64()
+            s.settings.backdrop_shadow = b.shadow
+        }
         .Login => s.todo.push(.Login(!s.login))
         .Shortcut(a, hot) => { s.settings.shortcuts[a.index()] = hot; s.todo.push(.Keys) }
     }
@@ -397,8 +410,12 @@ pub fn look(mut s: State, c: Camera) {
     s.stale = true
 }
 
-/// The room around a picture when there is blood there, in points.
-pub fn State.margin(s: State) -> f64 { if s.settings.full_blood { 36.0 } else { 0.0 } }
+/// The room around a picture, in points: a strip of the ground, or enough for the blood there.
+pub fn State.margin(s: State) -> f64 { if s.settings.full_blood { 36.0 } else { 16.0 } }
+
+pub fn Settings.lay(s: Settings) -> Backdrop {
+    Backdrop { kind: s.backdrop, pad: s.backdrop_room.to_f64(), radius: s.backdrop_corners.to_f64(), shadow: s.backdrop_shadow }
+}
 
 /// Shows the whole picture, at most as large as it was on its screen.
 pub fn fit(mut s: State) {

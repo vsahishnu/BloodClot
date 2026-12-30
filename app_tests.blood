@@ -1,11 +1,18 @@
 namespace stain
 
-fn wide() -> Msg { .Opened { w: 3840, h: 1192, scale: 2.0, fresh: true } }
+/// Without a backdrop, so that sizes are those of the picture alone.
+fn bare() -> State {
+    let s = State {}
+    s.settings.backdrop = 0
+    s
+}
+
+fn wide() -> Msg { .Opened { w: 3712, h: 1128, scale: 2.0, fresh: true } }
 
 fn window(w: f32, h: f32) -> Msg { .Resized(ui.WindowInfo { w, h, scale: 2.0 }) }
 
 test "a new capture opens the editor, fitted" {
-    let s = State {}
+    let s = bare()
     react(mut s, .Pan { dx: 50.0, dy: 0.0 })
     react(mut s, wide())
     assert s.open && !s.moved
@@ -14,15 +21,15 @@ test "a new capture opens the editor, fitted" {
 }
 
 test "a small capture is shown as large as it was" {
-    let s = State {}
+    let s = bare()
     react(mut s, .Opened { w: 100, h: 100, scale: 1.0, fresh: true })
     assert s.camera.zoom == 2.0
 }
 
 test "resizing refits only while the user hasn't moved" {
-    let s = State {}
+    let s = bare()
     react(mut s, wide())
-    react(mut s, window(480.0, 640.0))
+    react(mut s, window(496.0, 640.0))
     assert s.camera.zoom == 0.25
     react(mut s, .Zoom { by: 2.0, x: 0.0, y: 0.0 })
     react(mut s, window(960.0, 640.0))
@@ -30,14 +37,14 @@ test "resizing refits only while the user hasn't moved" {
 }
 
 test "an unchanged window isn't painted again" {
-    let s = State {}
+    let s = bare()
     s.stale = false
     react(mut s, window(START_W, START_H))
     assert !s.stale
 }
 
 test "the thumbnail stands in for the editor, unless that is open" {
-    let s = State {}
+    let s = bare()
     s.settings.after = .Thumbnail
     s.settings.auto_copy = true
     react(mut s, wide())
@@ -49,7 +56,7 @@ test "the thumbnail stands in for the editor, unless that is open" {
 }
 
 test "escape copies and saves as chosen, closing doesn't" {
-    let s = State {}
+    let s = bare()
     react(mut s, wide())
     s.todo.clear()
     s.settings.escape = .Both
@@ -62,7 +69,7 @@ test "escape copies and saves as chosen, closing doesn't" {
 }
 
 test "a recorded shortcut is taken from the capture that had it" {
-    let s = State {}
+    let s = bare()
     let hot = s.settings.shortcuts[0]
     react(mut s, .Record(.Some(.Full)))
     react(mut s, .Recorded(hot))
@@ -72,7 +79,7 @@ test "a recorded shortcut is taken from the capture that had it" {
 }
 
 test "nothing is copied or saved without a picture" {
-    let s = State {}
+    let s = bare()
     react(mut s, .Copy)
     react(mut s, .Save)
     react(mut s, .SaveAs)
@@ -81,12 +88,12 @@ test "nothing is copied or saved without a picture" {
 }
 
 test "copying the whole picture closes the editor, copying a part doesn't" {
-    let s = State {}
+    let s = bare()
     react(mut s, wide())
     react(mut s, .Edit(.SelectAll))
     s.todo.clear()
     react(mut s, .Copy)
-    assert s.open && s.todo == [.Copy(.Some(Area { w: 3840.0, h: 1192.0 }))]
+    assert s.open && s.todo == [.Copy(.Some(Area { w: 3712.0, h: 1128.0 }))]
     react(mut s, .Escape)
     s.todo.clear()
     react(mut s, .Copy)
@@ -94,7 +101,7 @@ test "copying the whole picture closes the editor, copying a part doesn't" {
 }
 
 test "the last pictures come back with their drawings" {
-    let s = State {}
+    let s = bare()
     for n in 1..9u64 {
         react(mut s, .Opened { w: 100 * n, h: 100, scale: 1.0, fresh: true, number: n })
         s.page.marks.push(Mark { kind: .Counter, value: n.to_f64() })
@@ -109,7 +116,7 @@ test "the last pictures come back with their drawings" {
 }
 
 test "an address decides what happens to its capture, when addresses are allowed" {
-    let s = State {}
+    let s = bare()
     let o = Order { ask: .Shoot(.Full), then: [.Copy, .Save] }
     react(mut s, .Order(o.clone()))
     assert s.todo.is_empty()
@@ -120,9 +127,33 @@ test "an address decides what happens to its capture, when addresses are allowed
 }
 
 test "blood around a picture leaves it room" {
-    let s = State {}
-    react(mut s, .Opened { w: 1920, h: 1192, scale: 2.0, fresh: true })
+    let s = bare()
+    react(mut s, .Opened { w: 1856, h: 1128, scale: 2.0, fresh: true })
     assert s.camera.zoom == 1.0
     react(mut s, .Set(.FullBlood))
     assert s.camera.zoom < 1.0 && s.camera.y < 0.0
+}
+
+test "a new capture gets the backdrop of the settings before it is copied" {
+    let s = State {}
+    s.settings.auto_copy = true
+    react(mut s, wide())
+    assert s.page.backdrop == Backdrop { kind: 2, pad: 8.0, radius: 8.0, shadow: false }
+    assert s.todo == [.Marks, .Copy(.None), .Fit, .Front]
+    assert s.page.outer(s.doc_scale).w == 3744.0
+}
+
+test "opened pictures and dressed windows stay as they are" {
+    let s = State {}
+    react(mut s, .Opened { w: 100, h: 100, scale: 1.0, fresh: false })
+    assert s.page.backdrop.kind == 0
+    react(mut s, .Opened { w: 100, h: 100, scale: 1.0, fresh: true, dressed: true })
+    assert s.page.backdrop.kind == 0
+}
+
+test "a backdrop can be kept for all captures" {
+    let s = State {}
+    react(mut s, .Set(.Backdrop(Backdrop { kind: 0, pad: 12.0 })))
+    react(mut s, wide())
+    assert s.page.backdrop.kind == 0 && s.settings.backdrop_room == 12
 }

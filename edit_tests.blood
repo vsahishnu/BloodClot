@@ -1,14 +1,19 @@
 namespace stain
 
-/// An editor of 400 by 300 points at one pixel per point, showing a picture of the same size.
+/// An editor at one pixel per point, showing a picture of 400 by 300 with its margin of 16 around it.
 fn ready() -> State {
-    let s = State { w: 400.0, h: 300.0, scale: 1.0 }
+    let s = State { w: 432.0, h: 332.0, scale: 1.0 }
     react(mut s, .Opened { w: 400, h: 300, scale: 1.0, fresh: false })
     s.todo.clear()
     s
 }
 
-fn drag(mut s: State, x0: f32, y0: f32, x1: f32, y1: f32) {
+/// Places are on the picture.
+fn drag(mut s: State, px0: f32, py0: f32, px1: f32, py1: f32) {
+    let x0 = px0 + 16.0
+    let y0 = py0 + 16.0
+    let x1 = px1 + 16.0
+    let y1 = py1 + 16.0
     let mods = ui.Mods {}
     react(mut s, .Down { button: .Left, clicks: 1, x: x0, y: y0, mods })
     react(mut s, .Move { x: x1, y: y1, mods })
@@ -69,7 +74,7 @@ test "crop, undo and redo" {
 test "a click imprints what the ruler shows" {
     let s = ready()
     s.doc_scale = 2.0
-    react(mut s, .Move { x: 50.0, y: 60.0, mods: ui.Mods {} })
+    react(mut s, .Move { x: 66.0, y: 76.0, mods: ui.Mods {} })
     edit(mut s, .Measure(false))
     edit(mut s, .Reached(40.0, 90.0))
     drag(mut s, 50.0, 60.0, 50.0, 60.0)
@@ -93,7 +98,7 @@ test "Z zooms in on a click, and into a drag" {
     edit(mut s, .ZoomTo(.All))
     edit(mut s, .Zoom)
     drag(mut s, 100.0, 100.0, 186.0, 164.0)
-    assert s.camera.zoom == 4.0
+    assert std.f64.abs(s.camera.zoom - 4.32) < 0.001
 }
 
 test "turning and resizing take the marks along" {

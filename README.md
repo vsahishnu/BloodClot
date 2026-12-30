@@ -42,9 +42,9 @@ bash scripts/package-mac.sh --install  # builds BloodStain.app and copies it to 
 bash scripts/package-mac.sh --zip      # also packs it for a release
 ```
 
-macOS ties the app's permissions to its signature. `make-cert.sh` puts a self-signed certificate called "BloodStain" in your login keychain, so that they outlive a rebuild. Without it the app still works, but asks again after each build.
+macOS ties the app's permissions to its signature. `make-cert.sh` puts a self-signed certificate called "BloodStain" in your login keychain, so that they outlive a rebuild. The script installs and packs only signed apps.
 
-BloodStain lives in the menu bar as a half-filled drop.
+BloodStain lives in the menu bar as a small stain in a viewfinder.
 
 ## Permissions
 

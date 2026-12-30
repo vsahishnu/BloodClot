@@ -79,9 +79,9 @@ pub struct Page {
 pub struct Backdrop {
     /// 0 is none, then the gradients of `BACKDROPS`, then the wallpaper.
     pub kind: u64 = 0
-    pub pad: f64 = 48.0
-    pub radius: f64 = 12.0
-    pub shadow: bool = true
+    pub pad: f64 = 8.0
+    pub radius: f64 = 8.0
+    pub shadow: bool = false
 }
 
 /// How far drawings may reach past the picture, in pixels.

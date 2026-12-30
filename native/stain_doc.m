@@ -1005,7 +1005,7 @@ static CGRect outer(void) {
 }
 
 static void draw_backdrop(CGContextRef c) {
-    static const uint32_t kPairs[][2] = {{0xff512f, 0xdd2476}, {0x8e0e00, 0x1f1c18}, {0x4776e6, 0x8e54e9}, {0x11998e, 0x38ef7d}, {0xf7971e, 0xffd200}, {0x232526, 0x414345}, {0xffffff, 0xe6e6e6}};
+    static const uint32_t kPairs[][2] = {{0xff512f, 0xdd2476}, {0xdc1f3a, 0x7a0c1e}, {0x4776e6, 0x8e54e9}, {0x11998e, 0x38ef7d}, {0xf7971e, 0xffd200}, {0x232526, 0x414345}, {0xffffff, 0xe6e6e6}};
     CGRect all = outer();
     CGContextSaveGState(c);
     CGContextClipToRect(c, all);
